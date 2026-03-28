@@ -7,7 +7,16 @@ const uploadResult = document.getElementById('upload-result');
 
 // 检查登录状态
 document.addEventListener('DOMContentLoaded', async () => {
-    await checkLoginStatus();
+    const isLoggedIn = await checkLoginStatus();
+    if (!isLoggedIn) {
+        // 未登录，显示提示并禁用上传
+        document.querySelector('.upload-section').innerHTML = `
+            <div class="login-prompt">
+                <p>请先登录后再上传应用</p>
+                <a href="/auth/github" class="btn-primary">GitHub 登录</a>
+            </div>
+        `;
+    }
 });
 
 // 点击上传框触发文件选择

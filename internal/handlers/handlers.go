@@ -149,6 +149,8 @@ func (h *Handlers) HealthCheck(c *gin.Context) {
 
 // Logout 登出
 func (h *Handlers) Logout(c *gin.Context) {
+	// 清除 cookie
+	c.SetCookie("user_id", "", -1, "/", "", false, true)
 	SuccessResponse(c, nil)
 }
 
