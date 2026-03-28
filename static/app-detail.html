@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>应用详情 - Linglong Hub</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-brand">
+            <a href="/">Linglong Hub</a>
+        </div>
+        <div class="nav-menu">
+            <a href="/">首页</a>
+            <a href="/static/my-apps.html">我的应用</a>
+            <a href="/static/upload.html">上传应用</a>
+            <a href="/static/tokens.html">Token 管理</a>
+        </div>
+        <div class="nav-user" id="nav-user">
+            <a href="/auth/github" class="btn-login">GitHub 登录</a>
+        </div>
+    </nav>
+
+    <main class="container">
+        <div id="app-detail">
+            <div class="loading">加载中...</div>
+        </div>
+
+        <section class="versions-section">
+            <h2>版本列表</h2>
+            <div id="versions-list">
+                <div class="loading">加载中...</div>
+            </div>
+            <div class="pagination" id="pagination"></div>
+        </section>
+    </main>
+
+    <footer class="footer">
+        <p>&copy; 2024 Linglong Hub. All rights reserved.</p>
+    </footer>
+
+    <script src="/static/js/app.js"></script>
+    <script src="/static/js/app-detail.js"></script>
+</body>
+</html>

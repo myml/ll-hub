@@ -160,15 +160,7 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 		return nil, nil, fmt.Errorf("failed to commit to OSTree: %w", err)
 	}
 
-	// 构建 Global 和 Dev 引用
-	refGlobal := m.ostreeManager.BuildGlobalRef(
-		username,
-		appInfo.Channel,
-		appInfo.ID,
-		appInfo.Version,
-		appInfo.Arch[0],
-		appInfo.Module,
-	)
+	// 构建 Dev 引用并 Pull-local 到 Dev OSTree
 	refDev := m.ostreeManager.BuildDevRef(
 		appInfo.Channel,
 		appInfo.ID,
@@ -177,8 +169,8 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 		appInfo.Module,
 	)
 
-	// Pull-local 到 Dev OSTree
-	if err := m.ostreeManager.PullLocalWithRef(username, refGlobal); err != nil {
+	// Pull-local 到 Dev OSTree（使用 commitID，然后创建 devRef）
+	if err := m.ostreeManager.PullLocalWithRef(username, commitID, refDev); err != nil {
 		return nil, nil, fmt.Errorf("failed to pull-local: %w", err)
 	}
 
@@ -199,6 +191,15 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 		if err := database.DB.Create(&app).Error; err != nil {
 			return nil, nil, fmt.Errorf("failed to create application: %w", err)
 		}
+	} else {
+		// 应用已存在，更新应用信息
+		app.Name = appInfo.Name
+		app.Description = appInfo.Description
+		app.Kind = appInfo.Kind
+		app.Base = appInfo.Base
+		if err := database.DB.Save(&app).Error; err != nil {
+			return nil, nil, fmt.Errorf("failed to update application: %w", err)
+		}
 	}
 
 	// 检查版本是否已存在
@@ -213,15 +214,13 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 
 	// 创建版本记录
 	version := model.AppVersion{
-		AppID:     app.ID,
-		Version:   appInfo.Version,
-		Channel:   appInfo.Channel,
-		Arch:      appInfo.Arch[0],
-		Module:    appInfo.Module,
-		CommitID:  commitID,
-		Size:      extractedSize,
-		RefGlobal: refGlobal,
-		RefDev:    refDev,
+		AppID:    app.ID,
+		Version:  appInfo.Version,
+		Channel:  appInfo.Channel,
+		Arch:     appInfo.Arch[0],
+		Module:   appInfo.Module,
+		CommitID: commitID,
+		Size:     extractedSize,
 	}
 
 	if err := database.DB.Create(&version).Error; err != nil {
@@ -256,14 +255,74 @@ func (m *Manager) DeleteVersion(userID int64, appID, versionID int64) error {
 		return fmt.Errorf("user not found: %w", err)
 	}
 
+	// 动态构建 ref
+	refGlobal := m.ostreeManager.BuildGlobalRef(
+		user.Username, version.Channel, app.IDStr,
+		version.Version, version.Arch, version.Module,
+	)
+	refDev := m.ostreeManager.BuildDevRef(
+		version.Channel, app.IDStr,
+		version.Version, version.Arch, version.Module,
+	)
+
 	// 从 OSTree 删除（先 Global，后 Dev）
-	if err := m.ostreeManager.Delete(user.Username, version.RefGlobal, version.RefDev); err != nil {
+	if err := m.ostreeManager.Delete(user.Username, refGlobal, refDev); err != nil {
 		return fmt.Errorf("failed to delete from OSTree: %w", err)
 	}
 
 	// 软删除数据库记录
 	if err := database.DB.Delete(&version).Error; err != nil {
 		return fmt.Errorf("failed to delete version from database: %w", err)
+	}
+
+	return nil
+}
+
+// DeleteApp 删除应用及其所有版本
+func (m *Manager) DeleteApp(userID int64, appID int64) error {
+	// 查询应用并验证所有权
+	var app model.Application
+	err := database.DB.Where("id = ? AND user_id = ?", appID, userID).First(&app).Error
+	if err != nil {
+		return fmt.Errorf("application not found or no permission: %w", err)
+	}
+
+	// 查询用户名
+	var user model.User
+	if err := database.DB.First(&user, app.UserID).Error; err != nil {
+		return fmt.Errorf("user not found: %w", err)
+	}
+
+	// 查询所有版本
+	var versions []model.AppVersion
+	if err := database.DB.Where("app_id = ? AND deleted_at IS NULL", appID).Find(&versions).Error; err != nil {
+		return fmt.Errorf("failed to query versions: %w", err)
+	}
+
+	// 删除所有版本的 OSTree 引用
+	for _, version := range versions {
+		refGlobal := m.ostreeManager.BuildGlobalRef(
+			user.Username, version.Channel, app.IDStr,
+			version.Version, version.Arch, version.Module,
+		)
+		refDev := m.ostreeManager.BuildDevRef(
+			version.Channel, app.IDStr,
+			version.Version, version.Arch, version.Module,
+		)
+		if err := m.ostreeManager.Delete(user.Username, refGlobal, refDev); err != nil {
+			// 记录错误但继续删除其他版本
+			fmt.Printf("Failed to delete OSTree refs for version %d: %v\n", version.ID, err)
+		}
+	}
+
+	// 软删除所有版本
+	if err := database.DB.Where("app_id = ?", appID).Delete(&model.AppVersion{}).Error; err != nil {
+		return fmt.Errorf("failed to delete versions: %w", err)
+	}
+
+	// 软删除应用
+	if err := database.DB.Delete(&app).Error; err != nil {
+		return fmt.Errorf("failed to delete application: %w", err)
 	}
 
 	return nil

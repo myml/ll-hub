@@ -14,9 +14,6 @@ type Config struct {
 	// 数据库配置
 	Database DatabaseConfig
 
-	// JWT 配置
-	JWT JWTConfig
-
 	// GitHub OAuth 配置
 	GitHub GitHubConfig
 
@@ -44,12 +41,6 @@ type DatabaseConfig struct {
 	ConnMaxIdleTime time.Duration
 }
 
-// JWTConfig JWT 配置
-type JWTConfig struct {
-	Secret     string
-	ExpireTime time.Duration
-}
-
 // GitHubConfig GitHub OAuth 配置
 type GitHubConfig struct {
 	ClientID     string
@@ -59,8 +50,9 @@ type GitHubConfig struct {
 
 // OSTreeConfig OSTree 配置
 type OSTreeConfig struct {
-	GlobalRepo string
-	ReposBase  string
+	GlobalRepo   string
+	ReposBase    string
+	CollectionID string
 }
 
 // UploadConfig 上传配置
@@ -88,18 +80,15 @@ func Load() (*Config, error) {
 			ConnMaxLifetime: getEnvDuration("DB_CONN_MAX_LIFETIME", time.Hour),
 			ConnMaxIdleTime: getEnvDuration("DB_CONN_MAX_IDLE_TIME", 10*time.Minute),
 		},
-		JWT: JWTConfig{
-			Secret:     getEnv("JWT_SECRET", "your-secret-key-change-in-production"),
-			ExpireTime: getEnvDuration("JWT_EXPIRE_TIME", 24*time.Hour),
-		},
 		GitHub: GitHubConfig{
 			ClientID:     getEnv("GITHUB_CLIENT_ID", ""),
 			ClientSecret: getEnv("GITHUB_CLIENT_SECRET", ""),
 			RedirectURI:  getEnv("GITHUB_REDIRECT_URI", "http://localhost:8080/auth/github/callback"),
 		},
 		OSTree: OSTreeConfig{
-			GlobalRepo: getEnv("OSTREE_GLOBAL_REPO", "/var/lib/linglong-hub/global"),
-			ReposBase:  getEnv("OSTREE_REPOS_BASE", "/var/lib/linglong-hub/repos"),
+			GlobalRepo:   getEnv("OSTREE_GLOBAL_REPO", "/var/lib/linglong-hub/global"),
+			ReposBase:    getEnv("OSTREE_REPOS_BASE", "/var/lib/linglong-hub/repos"),
+			CollectionID: getEnv("OSTREE_COLLECTION_ID", "org.deepin.linglong.hub"),
 		},
 		Upload: UploadConfig{
 			MaxSize:      getEnvInt64("MAX_UPLOAD_SIZE", 2*1024*1024*1024), // 2GB
@@ -123,9 +112,6 @@ func (c *Config) Validate() error {
 	}
 	if c.GitHub.ClientSecret == "" {
 		return fmt.Errorf("GITHUB_CLIENT_SECRET is required")
-	}
-	if c.JWT.Secret == "your-secret-key-change-in-production" {
-		fmt.Println("WARNING: Using default JWT secret, please change it in production")
 	}
 	return nil
 }

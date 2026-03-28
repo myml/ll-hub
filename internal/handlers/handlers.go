@@ -91,6 +91,29 @@ func generateState() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
+// AuthMiddleware 认证中间件
+func AuthMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		// 从 cookie 中获取用户 ID
+		userIDCookie, err := c.Cookie("user_id")
+		if err != nil {
+			return
+		}
+
+		// 验证用户 ID 是否有效
+		var user model.User
+		if err := database.DB.First(&user, userIDCookie).Error; err != nil {
+			// 用户不存在，清除 cookie
+			c.SetCookie("user_id", "", -1, "/", "", false, true)
+			return
+		}
+
+		// 用户有效，设置到上下文中
+		c.Set("user_id", user.ID)
+		c.Next()
+	}
+}
+
 // GetCurrentUser 获取当前用户
 func (h *Handlers) GetCurrentUser(c *gin.Context) (*model.User, error) {
 	userID, exists := c.Get("user_id")
@@ -103,6 +126,11 @@ func (h *Handlers) GetCurrentUser(c *gin.Context) (*model.User, error) {
 		return nil, err
 	}
 	return &user, nil
+}
+
+// IndexHandler 首页处理器
+func (h *Handlers) IndexHandler(c *gin.Context) {
+	c.File("static/index.html")
 }
 
 // HealthCheck 健康检查
@@ -152,8 +180,14 @@ func (h *Handlers) ListApps(c *gin.Context) {
 	channel := c.Query("channel")
 	kind := c.Query("kind")
 	q := c.Query("q")
+	userID := c.Query("user_id")
 
 	query := database.DB.Model(&model.Application{}).Where("deleted_at IS NULL")
+
+	// 按用户过滤
+	if userID != "" {
+		query = query.Where("user_id = ?", userID)
+	}
 
 	// 筛选条件
 	if channel != "" {
@@ -271,6 +305,7 @@ func (h *Handlers) GetApp(c *gin.Context) {
 		"kind":        app.Kind,
 		"base":        app.Base,
 		"owner": gin.H{
+			"id":         app.User.ID,
 			"username":   app.User.Username,
 			"nickname":   app.User.Nickname,
 			"avatar_url": app.User.AvatarURL,
@@ -361,6 +396,7 @@ func (h *Handlers) UploadApp(c *gin.Context) {
 		"arch":       version.Arch,
 		"module":     version.Module,
 		"commit_id":  version.CommitID,
+		"size":       version.Size,
 	})
 }
 
@@ -378,6 +414,25 @@ func (h *Handlers) DeleteAppVersion(c *gin.Context) {
 	// 删除版本
 	if err := h.appManager.DeleteVersion(user.ID, appID, versionID); err != nil {
 		ErrorResponse(c, 30001, "failed to delete version: "+err.Error())
+		return
+	}
+
+	SuccessResponse(c, nil)
+}
+
+// DeleteApp 删除应用及其所有版本
+func (h *Handlers) DeleteApp(c *gin.Context) {
+	user, err := h.GetCurrentUser(c)
+	if err != nil || user == nil {
+		ErrorResponse(c, 40001, "not authenticated")
+		return
+	}
+
+	appID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+
+	// 删除应用
+	if err := h.appManager.DeleteApp(user.ID, appID); err != nil {
+		ErrorResponse(c, 30001, "failed to delete app: "+err.Error())
 		return
 	}
 
@@ -566,8 +621,8 @@ func (h *Handlers) GitHubOAuthCallback(c *gin.Context) {
 		return
 	}
 
-	// 将用户信息存储到 session（这里简化处理，直接返回用户信息）
-	c.Set("user_id", user.ID)
+	// 将用户 ID 存储到 cookie 中，用于后续请求的认证
+	c.SetCookie("user_id", strconv.FormatInt(user.ID, 10), 86400*7, "/", "", false, true)
 
 	// 重定向到首页
 	c.Redirect(http.StatusTemporaryRedirect, "/")
@@ -598,5 +653,112 @@ func (h *Handlers) RepoHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"username": username,
 		"refs":     refs,
+	})
+}
+
+// FuzzySearchReq 模糊搜索请求
+type FuzzySearchReq struct {
+	AppID    string `json:"appId"`
+	Arch     string `json:"arch"`
+	Channel  string `json:"channel"`
+	RepoName string `json:"repoName"`
+	Version  string `json:"version"`
+}
+
+// RegisterStruct 注册结构体（响应格式）
+type RegisterStruct struct {
+	AppID       string `json:"appId"`
+	Arch        string `json:"arch"`
+	Base        string `json:"base"`
+	Channel     string `json:"channel"`
+	Description string `json:"description"`
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Module      string `json:"module"`
+	Name        string `json:"name"`
+	RepoName    string `json:"repoName"`
+	Runtime     string `json:"runtime"`
+	Size        int64  `json:"size"`
+	UabURL      string `json:"uabUrl"`
+	Version     string `json:"version"`
+}
+
+// FuzzySearchApp 模糊查找App（兼容客户端接口）
+func (h *Handlers) FuzzySearchApp(c *gin.Context) {
+	var req FuzzySearchReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"code": 10001,
+			"msg":  "invalid request: " + err.Error(),
+		})
+		return
+	}
+
+	// 构建查询
+	query := database.DB.Model(&model.Application{}).
+		Joins("JOIN app_versions ON applications.id = app_versions.app_id").
+		Where("applications.deleted_at IS NULL AND app_versions.deleted_at IS NULL")
+
+	// 按 appId 模糊匹配
+	if req.AppID != "" {
+		query = query.Where("applications.id_str LIKE ?", "%"+req.AppID+"%")
+	}
+	// 按 arch 过滤
+	if req.Arch != "" {
+		query = query.Where("app_versions.arch = ?", req.Arch)
+	}
+	// 按 channel 过滤
+	if req.Channel != "" {
+		query = query.Where("app_versions.channel = ?", req.Channel)
+	}
+	// 按 version 过滤
+	if req.Version != "" {
+		query = query.Where("app_versions.version LIKE ?", "%"+req.Version+"%")
+	}
+
+	// 查询结果
+	var results []struct {
+		model.Application
+		Version string `gorm:"column:version"`
+		Channel string `gorm:"column:channel"`
+		Arch    string `gorm:"column:arch"`
+		Module  string `gorm:"column:module"`
+		Size    int64  `gorm:"column:size"`
+	}
+
+	if err := query.Select("applications.*, app_versions.version, app_versions.channel, app_versions.arch, app_versions.module, app_versions.size").
+		Find(&results).Error; err != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"code": 50001,
+			"msg":  "query failed: " + err.Error(),
+		})
+		return
+	}
+
+	// 构建响应
+	items := make([]RegisterStruct, 0, len(results))
+	for _, r := range results {
+		items = append(items, RegisterStruct{
+			AppID:       r.IDStr,
+			Arch:        r.Arch,
+			Base:        r.Base,
+			Channel:     r.Channel,
+			Description: r.Description,
+			ID:          r.IDStr,
+			Kind:        r.Kind,
+			Module:      r.Module,
+			Name:        r.Name,
+			RepoName:    "myml",
+			Runtime:     "",
+			Size:        r.Size,
+			UabURL:      "",
+			Version:     r.Version,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"code": 200,
+		"msg":  "success",
+		"data": items,
 	})
 }

@@ -62,8 +62,6 @@ type AppVersion struct {
 	Module     string     `gorm:"type:varchar(32);not null" json:"module"`
 	CommitID   string     `gorm:"type:varchar(64);not null;index" json:"commit_id"`
 	Size       int64      `gorm:"not null" json:"size"`
-	RefGlobal  string     `gorm:"type:varchar(512);not null" json:"ref_global"`
-	RefDev     string     `gorm:"type:varchar(512);not null" json:"ref_dev"`
 	CreatedAt  time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`
 	UploadedAt time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"uploaded_at"`
 	DeletedAt  *time.Time `gorm:"index" json:"deleted_at,omitempty"`

@@ -12,6 +12,68 @@ const state = {
     }
 };
 
+// 检查登录状态
+async function checkLoginStatus() {
+    try {
+        const response = await fetch('/api/user/info');
+        const data = await response.json();
+
+        if (data.code === 0 && data.data) {
+            state.user = data.data;
+            updateNavigation();
+            return true;
+        }
+    } catch (error) {
+        console.error('Failed to check login status:', error);
+    }
+
+    state.user = null;
+    updateNavigation();
+    return false;
+}
+
+// 更新导航栏
+function updateNavigation() {
+    const navUser = document.getElementById('nav-user');
+
+    if (state.user) {
+        const avatarUrl = state.user.avatar_url || '';
+        const displayName = state.user.nickname || state.user.username;
+        const avatarHtml = avatarUrl 
+            ? `<img src="${avatarUrl}" alt="${displayName}" class="user-avatar">`
+            : `<span class="user-avatar-placeholder">${displayName.charAt(0).toUpperCase()}</span>`;
+        
+        navUser.innerHTML = `
+            <span class="user-info">
+                ${avatarHtml}
+                <span class="user-name">${displayName}</span>
+                <a href="/api/auth/logout" onclick="logout(event)">退出</a>
+            </span>
+        `;
+    } else {
+        navUser.innerHTML = `
+            <a href="/auth/github" class="btn-login">GitHub 登录</a>
+        `;
+    }
+}
+
+// 登出
+async function logout(event) {
+    event.preventDefault();
+
+    try {
+        await fetch('/api/auth/logout', { method: 'POST' });
+    } catch (error) {
+        console.error('Logout error:', error);
+    }
+
+    // 清除 cookie
+    document.cookie = 'user_id=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+
+    // 重定向到首页
+    window.location.href = '/';
+}
+
 // API 请求封装
 async function apiRequest(url, options = {}) {
     try {
@@ -144,5 +206,6 @@ function initEventListeners() {
 // 页面加载完成
 document.addEventListener('DOMContentLoaded', () => {
     initEventListeners();
+    checkLoginStatus();
     loadApps();
 });

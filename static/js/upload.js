@@ -5,6 +5,11 @@ const fileInput = document.getElementById('file-input');
 const uploadStatus = document.getElementById('upload-status');
 const uploadResult = document.getElementById('upload-result');
 
+// 检查登录状态
+document.addEventListener('DOMContentLoaded', async () => {
+    await checkLoginStatus();
+});
+
 // 点击上传框触发文件选择
 uploadBox.addEventListener('click', () => {
     fileInput.click();

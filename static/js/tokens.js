@@ -129,6 +129,9 @@ function closeModal() {
 
 // 初始化事件监听
 document.addEventListener('DOMContentLoaded', () => {
+    // 检查登录状态
+    checkLoginStatus();
+    
     loadTokens();
 
     document.getElementById('create-token-btn').addEventListener('click', openModal);
