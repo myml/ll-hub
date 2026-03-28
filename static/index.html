@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Linglong Hub - 玲珑应用分发平台</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-brand">
+            <a href="/">Linglong Hub</a>
+        </div>
+        <div class="nav-menu">
+            <a href="/">首页</a>
+            <a href="/static/upload.html">上传应用</a>
+            <a href="/static/tokens.html">Token 管理</a>
+        </div>
+        <div class="nav-user" id="nav-user">
+            <a href="/auth/github" class="btn-login">GitHub 登录</a>
+        </div>
+    </nav>
+
+    <main class="container">
+        <section class="search-section">
+            <h1>发现优秀的玲珑应用</h1>
+            <div class="search-box">
+                <input type="text" id="search-input" placeholder="搜索应用...">
+                <select id="channel-filter">
+                    <option value="">所有通道</option>
+                    <option value="main">Main</option>
+                    <option value="stable">Stable</option>
+                </select>
+                <select id="kind-filter">
+                    <option value="">所有类型</option>
+                    <option value="runtime">Runtime</option>
+                    <option value="app">App</option>
+                </select>
+                <button id="search-btn">搜索</button>
+            </div>
+        </section>
+
+        <section class="apps-section">
+            <div id="apps-list" class="apps-grid">
+                <!-- 应用卡片将通过 JavaScript 动态加载 -->
+                <div class="loading">加载中...</div>
+            </div>
+            <div class="pagination" id="pagination">
+                <!-- 分页控件 -->
+            </div>
+        </section>
+    </main>
+
+    <footer class="footer">
+        <p>&copy; 2024 Linglong Hub. All rights reserved.</p>
+    </footer>
+
+    <script src="/static/js/app.js"></script>
+</body>
+</html>
