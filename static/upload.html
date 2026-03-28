@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>上传应用 - Linglong Hub</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-brand">
+            <a href="/">Linglong Hub</a>
+        </div>
+        <div class="nav-menu">
+            <a href="/">首页</a>
+            <a href="/static/upload.html">上传应用</a>
+            <a href="/static/tokens.html">Token 管理</a>
+        </div>
+        <div class="nav-user" id="nav-user">
+            <a href="/auth/github" class="btn-login">GitHub 登录</a>
+        </div>
+    </nav>
+
+    <main class="container">
+        <h1>上传应用</h1>
+        <p class="description">上传您的玲珑应用 tar.xz 文件（最大 2GB）</p>
+
+        <div class="upload-section">
+            <div class="upload-box" id="upload-box">
+                <input type="file" id="file-input" accept=".tar.xz" style="display: none;">
+                <div class="upload-placeholder">
+                    <svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M32 8L56 28V52C56 55.3 53.3 58 50 58H14C10.7 58 8 55.3 8 52V12C8 8.7 10.7 6 14 6H32Z" stroke="#4a90e2" stroke-width="2" fill="none"/>
+                        <path d="M32 6V28H56" stroke="#4a90e2" stroke-width="2" fill="none"/>
+                        <circle cx="32" cy="42" r="10" stroke="#4a90e2" stroke-width="2" fill="none"/>
+                        <path d="M32 36V48M26 42H38" stroke="#4a90e2" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    <p>拖拽文件到此处或点击上传</p>
+                    <span>支持 .tar.xz 文件，最大 2GB</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="upload-status" id="upload-status" style="display: none;">
+            <h3 id="upload-title">正在上传...</h3>
+            <div class="progress-bar">
+                <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+            </div>
+            <p id="upload-info">准备中...</p>
+        </div>
+
+        <div class="upload-result" id="upload-result" style="display: none;">
+            <h3 id="result-title">上传成功！</h3>
+            <div class="result-details">
+                <p><strong>应用名称：</strong><span id="result-name"></span></p>
+                <p><strong>应用 ID：</strong><span id="result-id"></span></p>
+                <p><strong>版本：</strong><span id="result-version"></span></p>
+                <p><strong>大小：</strong><span id="result-size"></span></p>
+            </div>
+            <button class="btn-primary" onclick="location.href='/'">返回首页</button>
+        </div>
+    </main>
+
+    <style>
+        .upload-section {
+            margin: 3rem 0;
+        }
+        .upload-box {
+            border: 2px dashed #4a90e2;
+            border-radius: 8px;
+            min-height: 300px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        .upload-box:hover {
+            background: #f0f7ff;
+        }
+        .upload-placeholder {
+            text-align: center;
+            color: #666;
+        }
+        .upload-placeholder svg {
+            margin-bottom: 1rem;
+        }
+        .upload-placeholder p {
+            font-size: 1.25rem;
+            margin-bottom: 0.5rem;
+        }
+        .upload-placeholder span {
+            font-size: 0.875rem;
+        }
+        .upload-status {
+            margin: 2rem 0;
+            padding: 2rem;
+            background: #fff;
+            border-radius: 8px;
+            border: 1px solid #e0e0e0;
+        }
+        .progress-bar {
+            height: 20px;
+            background: #e0e0e0;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 1rem 0;
+        }
+        .progress-fill {
+            height: 100%;
+            background: #4a90e2;
+            transition: width 0.3s;
+        }
+        .upload-result {
+            margin: 2rem 0;
+            padding: 2rem;
+            background: #fff;
+            border-radius: 8px;
+            border: 1px solid #e0e0e0;
+            text-align: center;
+        }
+        .result-details {
+            text-align: left;
+            margin: 1.5rem 0;
+            line-height: 2;
+        }
+        .result-details strong {
+            display: inline-block;
+            width: 120px;
+        }
+        .btn-primary {
+            background: #4a90e2;
+            color: #fff;
+            border: none;
+            padding: 0.75rem 2rem;
+            border-radius: 4px;
+            font-size: 1rem;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        .btn-primary:hover {
+            background: #357abd;
+        }
+        .description {
+            color: #666;
+            margin-bottom: 1rem;
+        }
+    </style>
+
+    <script src="/static/js/upload.js"></script>
+</body>
+</html>

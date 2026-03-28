@@ -1,6 +1,6 @@
 module github.com/wrj97/linglong-hub
 
-go 1.23
+go 1.25.0
 
 require (
 	github.com/gin-gonic/gin v1.9.1
@@ -39,6 +39,7 @@ require (
 	golang.org/x/arch v0.3.0 // indirect
 	golang.org/x/crypto v0.13.0 // indirect
 	golang.org/x/net v0.15.0 // indirect
+	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sys v0.26.0 // indirect
 	golang.org/x/text v0.13.0 // indirect
 	google.golang.org/protobuf v1.31.0 // indirect
