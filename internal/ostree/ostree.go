@@ -203,8 +203,7 @@ func (m *Manager) Prune() error {
 func (m *Manager) InitRepo(repoPath string) error {
 	args := []string{
 		"init",
-		"--repo=",
-		repoPath,
+		"--repo=" + repoPath,
 		"--mode=archive-z2",
 	}
 

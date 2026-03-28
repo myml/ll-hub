@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 	"strconv"
 
@@ -11,6 +13,36 @@ import (
 	"github.com/wrj97/linglong-hub/internal/database"
 	"github.com/wrj97/linglong-hub/internal/model"
 	"github.com/wrj97/linglong-hub/internal/ostree"
+)
+
+// 错误码定义
+const (
+	// 通用错误 10000-19999
+	ErrCodeInvalidRequest   = 10001
+	ErrCodeFileUploadFailed = 10002
+	ErrCodeFileTooLarge     = 10003
+	ErrCodeInvalidFileType  = 10004
+
+	// 应用相关错误 20000-29999
+	ErrCodeAppNotFound     = 20001
+	ErrCodeVersionNotFound = 20002
+	ErrCodeVersionExists   = 20003
+	ErrCodeUploadFailed    = 20004
+
+	// 用户相关错误 30000-39999
+	ErrCodeUserNotFound = 30001
+	ErrCodeUserExists   = 30002
+
+	// 认证相关错误 40000-49999
+	ErrCodeNotAuthenticated  = 40001
+	ErrCodeInvalidToken      = 40002
+	ErrCodeTokenExpired      = 40003
+	ErrCodeTokenCreateFailed = 40004
+
+	// 系统错误 50000-59999
+	ErrCodeInternalError = 50001
+	ErrCodeConfigError   = 50002
+	ErrCodeDatabaseError = 50003
 )
 
 type Handlers struct {
@@ -48,6 +80,15 @@ func ErrorResponse(c *gin.Context, code int, message string) {
 		Code:    code,
 		Message: message,
 	})
+}
+
+// generateState 生成随机state用于OAuth CSRF防护
+func generateState() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // GetCurrentUser 获取当前用户
@@ -135,19 +176,51 @@ func (h *Handlers) ListApps(c *gin.Context) {
 	offset := (page - 1) * pageSize
 	query.Preload("User").Offset(offset).Limit(pageSize).Find(&apps)
 
+	// 批量获取最新版本和版本数量
+	appIDs := make([]int64, len(apps))
+	for i, a := range apps {
+		appIDs[i] = a.ID
+	}
+
+	// 获取每个应用的最新版本
+	type LatestVersion struct {
+		AppID   int64
+		Version string
+	}
+	var latestVersions []LatestVersion
+	if len(appIDs) > 0 {
+		database.DB.Model(&model.AppVersion{}).
+			Select("app_id, version").
+			Where("app_id IN ? AND deleted_at IS NULL", appIDs).
+			Where("(app_id, created_at) IN (SELECT app_id, MAX(created_at) FROM app_versions WHERE deleted_at IS NULL GROUP BY app_id)").
+			Find(&latestVersions)
+	}
+	latestVersionMap := make(map[int64]string)
+	for _, lv := range latestVersions {
+		latestVersionMap[lv.AppID] = lv.Version
+	}
+
+	// 获取每个应用的版本数量
+	type VersionCount struct {
+		AppID int64
+		Count int64
+	}
+	var versionCounts []VersionCount
+	if len(appIDs) > 0 {
+		database.DB.Model(&model.AppVersion{}).
+			Select("app_id, count(*) as count").
+			Where("app_id IN ? AND deleted_at IS NULL", appIDs).
+			Group("app_id").
+			Find(&versionCounts)
+	}
+	versionCountMap := make(map[int64]int64)
+	for _, vc := range versionCounts {
+		versionCountMap[vc.AppID] = vc.Count
+	}
+
 	// 构建响应数据
 	items := make([]gin.H, 0, len(apps))
 	for _, a := range apps {
-		// 获取最新版本
-		var latestVersion model.AppVersion
-		database.DB.Where("app_id = ? AND deleted_at IS NULL", a.ID).
-			Order("created_at DESC").First(&latestVersion)
-
-		// 获取版本数量
-		var versionsCount int64
-		database.DB.Model(&model.AppVersion{}).
-			Where("app_id = ? AND deleted_at IS NULL", a.ID).Count(&versionsCount)
-
 		items = append(items, gin.H{
 			"id":          a.ID,
 			"name":        a.Name,
@@ -159,8 +232,8 @@ func (h *Handlers) ListApps(c *gin.Context) {
 				"username": a.User.Username,
 				"nickname": a.User.Nickname,
 			},
-			"latest_version": latestVersion.Version,
-			"versions_count": versionsCount,
+			"latest_version": latestVersionMap[a.ID],
+			"versions_count": versionCountMap[a.ID],
 			"created_at":     a.CreatedAt,
 			"updated_at":     a.UpdatedAt,
 		})
@@ -257,8 +330,38 @@ func (h *Handlers) ListAppVersions(c *gin.Context) {
 
 // UploadApp 上传应用
 func (h *Handlers) UploadApp(c *gin.Context) {
-	// TODO: 实现文件上传处理
-	ErrorResponse(c, 10001, "file upload not implemented yet")
+	// 获取当前用户
+	user, err := h.GetCurrentUser(c)
+	if err != nil || user == nil {
+		ErrorResponse(c, 40001, "not authenticated")
+		return
+	}
+
+	// 获取上传的文件
+	file, err := c.FormFile("file")
+	if err != nil {
+		ErrorResponse(c, 10001, "failed to get uploaded file: "+err.Error())
+		return
+	}
+
+	// 调用应用管理器上传
+	app, version, err := h.appManager.Upload(user.ID, user.Username, file)
+	if err != nil {
+		ErrorResponse(c, 30001, "failed to upload app: "+err.Error())
+		return
+	}
+
+	// 返回成功响应
+	SuccessResponse(c, gin.H{
+		"app_id":     app.ID,
+		"version_id": version.ID,
+		"name":       app.Name,
+		"version":    version.Version,
+		"channel":    version.Channel,
+		"arch":       version.Arch,
+		"module":     version.Module,
+		"commit_id":  version.CommitID,
+	})
 }
 
 // DeleteAppVersion 删除应用版本
@@ -387,8 +490,15 @@ func (h *Handlers) GitHubOAuth(c *gin.Context) {
 		cfg.GitHub.RedirectURI,
 	)
 
-	// 生成 state 参数（简化处理，使用固定值）
-	state := "random_state_string"
+	// 生成随机 state 参数用于 CSRF 防护
+	state, err := generateState()
+	if err != nil {
+		ErrorResponse(c, 50001, "failed to generate state")
+		return
+	}
+
+	// 将 state 存储到 cookie 中（用于回调时验证）
+	c.SetCookie("oauth_state", state, 300, "/", "", false, true)
 
 	// 重定向到 GitHub 授权页面
 	authURL := oauthHandler.GetAuthURL(state)
@@ -397,6 +507,23 @@ func (h *Handlers) GitHubOAuth(c *gin.Context) {
 
 // GitHubOAuthCallback GitHub OAuth 回调处理
 func (h *Handlers) GitHubOAuthCallback(c *gin.Context) {
+	// 验证 state 参数（CSRF 防护）
+	state := c.Query("state")
+	if state == "" {
+		ErrorResponse(c, 40001, "missing state parameter")
+		return
+	}
+
+	// 从 cookie 中获取之前存储的 state
+	savedState, err := c.Cookie("oauth_state")
+	if err != nil || savedState != state {
+		ErrorResponse(c, 40001, "invalid state parameter")
+		return
+	}
+
+	// 清除 state cookie
+	c.SetCookie("oauth_state", "", -1, "/", "", false, true)
+
 	// 从配置中获取 GitHub OAuth 配置
 	cfg, err := config.Load()
 	if err != nil {
@@ -449,8 +576,27 @@ func (h *Handlers) GitHubOAuthCallback(c *gin.Context) {
 // RepoHandler OSTree 仓库访问
 func (h *Handlers) RepoHandler(c *gin.Context) {
 	username := c.Param("username")
+
+	// 检查用户是否存在
+	var user model.User
+	if err := database.DB.Where("username = ?", username).First(&user).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{
+			"error": "user not found",
+		})
+		return
+	}
+
+	// 获取用户的 Dev 仓库引用列表
+	refs, err := h.ostreeManager.ListRefs("dev", username)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "failed to list refs: " + err.Error(),
+		})
+		return
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"message":  "Repo access",
 		"username": username,
+		"refs":     refs,
 	})
 }

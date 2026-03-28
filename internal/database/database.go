@@ -20,10 +20,7 @@ func Init(cfg *config.DatabaseConfig) error {
 	var err error
 
 	// 配置 GORM logger
-	logLevel := logger.Silent
-	if cfg.MaxOpenConns > 0 {
-		logLevel = logger.Info
-	}
+	logLevel := logger.Info
 
 	// 根据数据库类型选择驱动
 	if strings.HasPrefix(cfg.DSN, "postgres://") || strings.HasPrefix(cfg.DSN, "postgresql://") {

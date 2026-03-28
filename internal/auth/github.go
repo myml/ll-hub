@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 
 	"github.com/wrj97/linglong-hub/internal/database"
 	"github.com/wrj97/linglong-hub/internal/model"
@@ -122,7 +123,8 @@ func CreateOrUpdateUser(githubUser *GitHubUser) (*model.User, error) {
 // generateUsername 生成唯一的用户名
 func generateUsername(login string) string {
 	// 移除特殊字符，只保留字母数字和下划线
-	username := login
+	reg := regexp.MustCompile(`[^a-zA-Z0-9_]`)
+	username := reg.ReplaceAllString(login, "")
 	// 如果为空，使用默认名称
 	if username == "" {
 		username = "user"

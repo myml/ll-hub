@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/wrj97/linglong-hub/internal/database"
 	"github.com/wrj97/linglong-hub/internal/model"
@@ -32,7 +33,7 @@ func ValidateAPIToken(token string) (*model.Token, error) {
 	}
 
 	// 检查是否过期
-	if tokenRecord.ExpiresAt != nil && tokenRecord.ExpiresAt.Before(tokenRecord.CreatedAt) {
+	if tokenRecord.ExpiresAt != nil && tokenRecord.ExpiresAt.Before(time.Now()) {
 		return nil, fmt.Errorf("token expired")
 	}
 
@@ -54,7 +55,8 @@ func CreateToken(userID int64, name string, scopes string, expireDays int) (*mod
 	}
 
 	if expireDays > 0 {
-		// TODO: 设置过期时间
+		expireTime := time.Now().AddDate(0, 0, expireDays)
+		token.ExpiresAt = &expireTime
 	}
 
 	if err := database.DB.Create(token).Error; err != nil {
