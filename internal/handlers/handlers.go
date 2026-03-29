@@ -13,6 +13,7 @@ import (
 	"github.com/wrj97/linglong-hub/internal/database"
 	"github.com/wrj97/linglong-hub/internal/model"
 	"github.com/wrj97/linglong-hub/internal/ostree"
+	"github.com/wrj97/linglong-hub/internal/sign"
 )
 
 // 错误码定义
@@ -48,13 +49,15 @@ const (
 type Handlers struct {
 	appManager    *app.Manager
 	ostreeManager *ostree.Manager
+	signManager   *sign.Manager
 }
 
 // New 创建处理器
-func New(ostreeManager *ostree.Manager, tempDir string, maxFileSize int64) *Handlers {
+func New(ostreeManager *ostree.Manager, signManager *sign.Manager, tempDir string, maxFileSize int64) *Handlers {
 	return &Handlers{
-		appManager:    app.NewManager(ostreeManager, tempDir, maxFileSize),
+		appManager:    app.NewManager(ostreeManager, signManager, tempDir, maxFileSize),
 		ostreeManager: ostreeManager,
+		signManager:   signManager,
 	}
 }
 

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/wrj97/linglong-hub/internal/sign"
 )
 
 // Manager OSTree 管理器
@@ -15,10 +17,11 @@ type Manager struct {
 	GlobalRepo   string
 	ReposBase    string
 	CollectionID string
+	signManager  *sign.Manager
 }
 
 // NewManager 创建 OSTree 管理器
-func NewManager(globalRepo, reposBase, collectionID string) *Manager {
+func NewManager(globalRepo, reposBase, collectionID string, signManager *sign.Manager) *Manager {
 	// 转换为绝对路径，避免在不同目录下执行命令时路径错误
 	absGlobalRepo, _ := filepath.Abs(globalRepo)
 	absReposBase, _ := filepath.Abs(reposBase)
@@ -27,6 +30,7 @@ func NewManager(globalRepo, reposBase, collectionID string) *Manager {
 		GlobalRepo:   absGlobalRepo,
 		ReposBase:    absReposBase,
 		CollectionID: collectionID,
+		signManager:  signManager,
 	}
 }
 
@@ -88,6 +92,12 @@ func (m *Manager) Commit(tarFile io.Reader, username, channel, appID, version, a
 		fmt.Sprintf("--subject=Upload %s by %s", version, username),
 	}
 
+	// 添加 ed25519 签名支持（传递密钥内容的 base64 字符串而不是路径）
+	if m.signManager != nil && m.signManager.GetKeyContent() != "" {
+		args = append(args, "--sign="+m.signManager.GetKeyContent())
+		args = append(args, "--sign-type=ed25519")
+	}
+
 	output, err := m.runOstree(m.GlobalRepo, args...)
 	if err != nil {
 		return "", fmt.Errorf("OSTree commit 失败: %w, 输出: %s", err, output)
@@ -139,7 +149,6 @@ func (m *Manager) PullLocalWithRef(username, commitID, devRef string) error {
 	// 使用 commitID pull 数据（不创建 ref）
 	args := []string{
 		"pull-local",
-		"--disable-verify-bindings",
 		m.GlobalRepo,
 		commitID,
 	}
@@ -174,6 +183,12 @@ func (m *Manager) updateSummary(repoPath string) error {
 	args := []string{
 		"summary",
 		"-u",
+	}
+
+	// 添加签名支持到 summary（传递密钥内容的 base64 字符串而不是路径）
+	if m.signManager != nil && m.signManager.GetKeyContent() != "" {
+		args = append(args, "--sign="+m.signManager.GetKeyContent())
+		args = append(args, "--sign-type=ed25519")
 	}
 
 	output, err := m.runOstree(repoPath, args...)

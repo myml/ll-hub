@@ -53,6 +53,7 @@ type OSTreeConfig struct {
 	GlobalRepo   string
 	ReposBase    string
 	CollectionID string
+	SignKeyPath  string // ed25519 签名密钥文件路径
 }
 
 // UploadConfig 上传配置
@@ -89,6 +90,7 @@ func Load() (*Config, error) {
 			GlobalRepo:   getEnv("OSTREE_GLOBAL_REPO", "/var/lib/linglong-hub/global"),
 			ReposBase:    getEnv("OSTREE_REPOS_BASE", "/var/lib/linglong-hub/repos"),
 			CollectionID: getEnv("OSTREE_COLLECTION_ID", "org.deepin.linglong.hub"),
+			SignKeyPath:  getEnv("OSTREE_SIGN_KEY_PATH", "./data/secret/ed25519"),
 		},
 		Upload: UploadConfig{
 			MaxSize:      getEnvInt64("MAX_UPLOAD_SIZE", 2*1024*1024*1024), // 2GB

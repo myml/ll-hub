@@ -13,6 +13,7 @@ import (
 	"github.com/wrj97/linglong-hub/internal/database"
 	"github.com/wrj97/linglong-hub/internal/model"
 	"github.com/wrj97/linglong-hub/internal/ostree"
+	"github.com/wrj97/linglong-hub/internal/sign"
 )
 
 // AppInfo 应用信息 (info.json)
@@ -36,14 +37,16 @@ type AppInfo struct {
 // Manager 应用管理器
 type Manager struct {
 	ostreeManager *ostree.Manager
+	signManager   *sign.Manager
 	tempDir       string
 	maxFileSize   int64
 }
 
 // NewManager 创建应用管理器
-func NewManager(ostreeManager *ostree.Manager, tempDir string, maxFileSize int64) *Manager {
+func NewManager(ostreeManager *ostree.Manager, signManager *sign.Manager, tempDir string, maxFileSize int64) *Manager {
 	return &Manager{
 		ostreeManager: ostreeManager,
+		signManager:   signManager,
 		tempDir:       tempDir,
 		maxFileSize:   maxFileSize,
 	}
