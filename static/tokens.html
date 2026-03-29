@@ -40,15 +40,7 @@
                         <label for="token-name">Token 名称</label>
                         <input type="text" id="token-name" required placeholder="例如：CI/CD Token">
                     </div>
-                    <div class="form-group">
-                        <label for="token-scopes">权限范围</label>
-                        <select id="token-scopes">
-                            <option value="">请选择权限</option>
-                            <option value="upload">上传</option>
-                            <option value="delete">删除</option>
-                            <option value="upload,delete">上传 + 删除</option>
-                        </select>
-                    </div>
+                    <p class="form-hint">Token 将拥有您的所有权限</p>
                     <div class="form-actions">
                         <button type="submit" class="btn-primary">创建</button>
                         <button type="button" class="btn-secondary" onclick="closeModal()">取消</button>
@@ -94,12 +86,10 @@
             color: #666;
             margin-bottom: 0.25rem;
         }
-        .token-scopes {
-            background: #e3f2fd;
-            color: #4a90e2;
-            padding: 0.25rem 0.5rem;
-            border-radius: 4px;
-            font-size: 0.75rem;
+        .form-hint {
+            font-size: 0.875rem;
+            color: #666;
+            margin-bottom: 1rem;
         }
         .btn-delete {
             background: #dc3545;

@@ -35,7 +35,7 @@ function renderTokens() {
                 <h3>${token.name}</h3>
                 <p class="token-meta">创建时间: ${formatDate(token.created_at)}</p>
                 ${token.last_used_at ? `<p class="token-meta">最后使用: ${formatDate(token.last_used_at)}</p>` : ''}
-                <span class="token-scopes">${token.scopes || '无权限'}</span>
+                <p class="token-meta">拥有全部权限</p>
             </div>
             <button class="btn-delete" onclick="deleteToken(${token.id})">删除</button>
         </div>
@@ -55,7 +55,7 @@ function formatDate(dateString) {
 }
 
 // 创建 Token
-async function createToken(name, scopes) {
+async function createToken(name) {
     try {
         const response = await fetch('/api/tokens', {
             method: 'POST',
@@ -63,8 +63,7 @@ async function createToken(name, scopes) {
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
-                name: name,
-                scopes: scopes
+                name: name
             })
         });
 
@@ -139,14 +138,13 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('token-form').addEventListener('submit', (e) => {
         e.preventDefault();
         const name = document.getElementById('token-name').value;
-        const scopes = document.getElementById('token-scopes').value;
         
         if (!name) {
             alert('请输入 Token 名称');
             return;
         }
         
-        createToken(name, scopes);
+        createToken(name);
     });
 
     document.getElementById('token-modal').addEventListener('click', (e) => {

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/wrj97/linglong-hub/internal/app"
@@ -94,25 +95,60 @@ func generateState() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// AuthMiddleware 认证中间件
+// AuthMiddleware 认证中间件（支持 Bearer Token 和 Cookie 双重认证）
 func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 从 cookie 中获取用户 ID
-		userIDCookie, err := c.Cookie("user_id")
-		if err != nil {
-			return
+		var userID int64
+
+		// 方式1: 从 Authorization header 获取 Bearer Token
+		authHeader := c.GetHeader("Authorization")
+		if authHeader != "" {
+			// 提取 Bearer Token
+			tokenString := ""
+			if len(authHeader) > 7 && authHeader[:7] == "Bearer " {
+				tokenString = authHeader[7:]
+			}
+
+			// 验证 Token
+			if tokenString != "" {
+				tokenRecord, err := auth.ValidateAPIToken(tokenString)
+				if err == nil {
+					// Token 有效，获取用户 ID（Token 拥有用户的所有权限）
+					userID = tokenRecord.UserID
+
+					// 更新最后使用时间
+					now := time.Now()
+					database.DB.Model(&model.Token{}).
+						Where("id = ?", tokenRecord.ID).
+						Update("last_used_at", &now)
+				}
+			}
 		}
 
-		// 验证用户 ID 是否有效
-		var user model.User
-		if err := database.DB.First(&user, userIDCookie).Error; err != nil {
-			// 用户不存在，清除 cookie
-			c.SetCookie("user_id", "", -1, "/", "", false, true)
+		// 方式2: 从 Cookie 中获取用户 ID（向后兼容）
+		if userID == 0 {
+			userIDCookie, err := c.Cookie("user_id")
+			if err == nil {
+				// 验证用户 ID 是否有效
+				var user model.User
+				if err := database.DB.First(&user, userIDCookie).Error; err == nil {
+					userID = user.ID
+				} else {
+					// 用户不存在，清除 cookie
+					c.SetCookie("user_id", "", -1, "/", "", false, true)
+				}
+			}
+		}
+
+		// 如果两种方式都无法获取有效的用户 ID，返回认证失败
+		if userID == 0 {
+			c.Abort()
+			ErrorResponse(c, ErrCodeNotAuthenticated, "not authenticated")
 			return
 		}
 
 		// 用户有效，设置到上下文中
-		c.Set("user_id", user.ID)
+		c.Set("user_id", userID)
 		c.Next()
 	}
 }
@@ -460,7 +496,6 @@ func (h *Handlers) ListTokens(c *gin.Context) {
 		items = append(items, gin.H{
 			"id":           t.ID,
 			"name":         t.Name,
-			"scopes":       t.Scopes,
 			"created_at":   t.CreatedAt,
 			"last_used_at": t.LastUsedAt,
 			"expires_at":   t.ExpiresAt,
@@ -482,7 +517,6 @@ func (h *Handlers) CreateToken(c *gin.Context) {
 
 	var req struct {
 		Name       string `json:"name" binding:"required"`
-		Scopes     string `json:"scopes"`
 		ExpireDays int    `json:"expire_days"`
 	}
 
@@ -491,20 +525,20 @@ func (h *Handlers) CreateToken(c *gin.Context) {
 		return
 	}
 
-	// 创建 Token
-	token, err := auth.CreateToken(user.ID, req.Name, req.Scopes, req.ExpireDays)
+	// 创建 Token（Token 拥有用户的所有权限）
+	token, err := auth.CreateToken(user.ID, req.Name, "", req.ExpireDays)
 	if err != nil {
 		ErrorResponse(c, 40001, "failed to create token: "+err.Error())
 		return
 	}
 
 	SuccessResponse(c, gin.H{
-		"id":         token.ID,
-		"name":       token.Name,
-		"token":      token.TokenHash,
-		"scopes":     token.Scopes,
-		"created_at": token.CreatedAt,
-		"expires_at": token.ExpiresAt,
+		"id":           token.ID,
+		"name":         token.Name,
+		"token":        token.TokenHash,
+		"created_at":   token.CreatedAt,
+		"last_used_at": token.LastUsedAt,
+		"expires_at":   token.ExpiresAt,
 	})
 }
 
