@@ -95,3 +95,26 @@ type Token struct {
 func (Token) TableName() string {
 	return "tokens"
 }
+
+// UploadTask 上传任务表
+type UploadTask struct {
+	ID        int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	TaskID    string     `gorm:"type:varchar(64);uniqueIndex;not null" json:"task_id"`
+	UserID    int64      `gorm:"not null;index" json:"user_id"`
+	Ref       string     `gorm:"type:varchar(256);not null" json:"ref"`
+	RepoName  string     `gorm:"type:varchar(128);not null" json:"repo_name"`
+	Status    string     `gorm:"type:varchar(32);not null;default:'pending'" json:"status"` // pending, uploading, processing, complete, failed
+	WatchID   string     `gorm:"type:varchar(64)" json:"watch_id"`
+	FilePath  string     `gorm:"type:varchar(512)" json:"file_path"`
+	CreatedAt time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`
+	UpdatedAt time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"updated_at"`
+	DeletedAt *time.Time `gorm:"index" json:"deleted_at,omitempty"`
+
+	// 关联
+	User User `gorm:"foreignKey:UserID" json:"user,omitempty"`
+}
+
+// TableName 指定表名
+func (UploadTask) TableName() string {
+	return "upload_tasks"
+}

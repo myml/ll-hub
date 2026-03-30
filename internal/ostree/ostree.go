@@ -125,6 +125,7 @@ func (m *Manager) PullLocal(username, commitID string) error {
 	// 执行 ostree pull-local（在目标仓库目录下执行）
 	args := []string{
 		"pull-local",
+		"--disable-verify-bindings",
 		m.GlobalRepo,
 		commitID,
 	}
@@ -149,6 +150,7 @@ func (m *Manager) PullLocalWithRef(username, commitID, devRef string) error {
 	// 使用 commitID pull 数据（不创建 ref）
 	args := []string{
 		"pull-local",
+		"--disable-verify-bindings",
 		m.GlobalRepo,
 		commitID,
 	}

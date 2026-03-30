@@ -1,0 +1,275 @@
+package handlers
+
+import (
+	"strconv"
+
+	"github.com/gin-gonic/gin"
+	"github.com/wrj97/linglong-hub/internal/database"
+	"github.com/wrj97/linglong-hub/internal/model"
+)
+
+// ListApps 获取应用列表
+func (h *Handlers) ListApps(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	channel := c.Query("channel")
+	kind := c.Query("kind")
+	q := c.Query("q")
+	userID := c.Query("user_id")
+
+	query := database.DB.Model(&model.Application{}).Where("deleted_at IS NULL")
+
+	// 按用户过滤
+	if userID != "" {
+		query = query.Where("user_id = ?", userID)
+	}
+
+	// 筛选条件
+	if channel != "" {
+		query = query.Joins("JOIN app_versions ON applications.id = app_versions.app_id").
+			Where("app_versions.channel = ?", channel)
+	}
+	if kind != "" {
+		query = query.Where("kind = ?", kind)
+	}
+	if q != "" {
+		query = query.Where("name LIKE ? OR description LIKE ?", "%"+q+"%", "%"+q+"%")
+	}
+
+	// 计算总数
+	var total int64
+	query.Count(&total)
+
+	// 分页查询
+	var apps []model.Application
+	offset := (page - 1) * pageSize
+	query.Preload("User").Offset(offset).Limit(pageSize).Find(&apps)
+
+	// 批量获取最新版本和版本数量
+	appIDs := make([]int64, len(apps))
+	for i, a := range apps {
+		appIDs[i] = a.ID
+	}
+
+	// 获取每个应用的最新版本
+	type LatestVersion struct {
+		AppID   int64
+		Version string
+	}
+	var latestVersions []LatestVersion
+	if len(appIDs) > 0 {
+		database.DB.Model(&model.AppVersion{}).
+			Select("app_id, version").
+			Where("app_id IN ? AND deleted_at IS NULL", appIDs).
+			Where("(app_id, created_at) IN (SELECT app_id, MAX(created_at) FROM app_versions WHERE deleted_at IS NULL GROUP BY app_id)").
+			Find(&latestVersions)
+	}
+	latestVersionMap := make(map[int64]string)
+	for _, lv := range latestVersions {
+		latestVersionMap[lv.AppID] = lv.Version
+	}
+
+	// 获取每个应用的版本数量
+	type VersionCount struct {
+		AppID int64
+		Count int64
+	}
+	var versionCounts []VersionCount
+	if len(appIDs) > 0 {
+		database.DB.Model(&model.AppVersion{}).
+			Select("app_id, count(*) as count").
+			Where("app_id IN ? AND deleted_at IS NULL", appIDs).
+			Group("app_id").
+			Find(&versionCounts)
+	}
+	versionCountMap := make(map[int64]int64)
+	for _, vc := range versionCounts {
+		versionCountMap[vc.AppID] = vc.Count
+	}
+
+	// 构建响应数据
+	items := make([]gin.H, 0, len(apps))
+	for _, a := range apps {
+		items = append(items, gin.H{
+			"id":          a.ID,
+			"name":        a.Name,
+			"id_str":      a.IDStr,
+			"description": a.Description,
+			"kind":        a.Kind,
+			"base":        a.Base,
+			"owner": gin.H{
+				"username": a.User.Username,
+				"nickname": a.User.Nickname,
+			},
+			"latest_version": latestVersionMap[a.ID],
+			"versions_count": versionCountMap[a.ID],
+			"created_at":     a.CreatedAt,
+			"updated_at":     a.UpdatedAt,
+		})
+	}
+
+	SuccessResponse(c, gin.H{
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+		"items":     items,
+	})
+}
+
+// SearchApps 搜索应用
+func (h *Handlers) SearchApps(c *gin.Context) {
+	// 使用 ListApps 的逻辑
+	h.ListApps(c)
+}
+
+// GetApp 获取应用详情
+func (h *Handlers) GetApp(c *gin.Context) {
+	appID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+
+	var app model.Application
+	if err := database.DB.Preload("User").First(&app, appID).Error; err != nil {
+		ErrorResponse(c, 30001, "app not found")
+		return
+	}
+
+	SuccessResponse(c, gin.H{
+		"id":          app.ID,
+		"name":        app.Name,
+		"id_str":      app.IDStr,
+		"description": app.Description,
+		"kind":        app.Kind,
+		"base":        app.Base,
+		"owner": gin.H{
+			"id":         app.User.ID,
+			"username":   app.User.Username,
+			"nickname":   app.User.Nickname,
+			"avatar_url": app.User.AvatarURL,
+		},
+		"created_at": app.CreatedAt,
+		"updated_at": app.UpdatedAt,
+	})
+}
+
+// ListAppVersions 获取应用版本列表
+func (h *Handlers) ListAppVersions(c *gin.Context) {
+	appID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+
+	// 验证应用是否存在
+	var app model.Application
+	if err := database.DB.First(&app, appID).Error; err != nil {
+		ErrorResponse(c, 30001, "app not found")
+		return
+	}
+
+	// 查询版本
+	query := database.DB.Model(&model.AppVersion{}).
+		Where("app_id = ? AND deleted_at IS NULL", appID)
+
+	var total int64
+	query.Count(&total)
+
+	var versions []model.AppVersion
+	offset := (page - 1) * pageSize
+	query.Order("created_at DESC").Offset(offset).Limit(pageSize).Find(&versions)
+
+	// 构建响应数据
+	items := make([]gin.H, 0, len(versions))
+	for _, v := range versions {
+		items = append(items, gin.H{
+			"id":          v.ID,
+			"version":     v.Version,
+			"channel":     v.Channel,
+			"arch":        v.Arch,
+			"module":      v.Module,
+			"size":        v.Size,
+			"commit_id":   v.CommitID,
+			"created_at":  v.CreatedAt,
+			"uploaded_at": v.UploadedAt,
+		})
+	}
+
+	SuccessResponse(c, gin.H{
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+		"items":     items,
+	})
+}
+
+// UploadApp 上传应用
+func (h *Handlers) UploadApp(c *gin.Context) {
+	// 获取当前用户
+	user, err := h.GetCurrentUser(c)
+	if err != nil || user == nil {
+		ErrorResponse(c, 40001, "not authenticated")
+		return
+	}
+
+	// 获取上传的文件
+	file, err := c.FormFile("file")
+	if err != nil {
+		ErrorResponse(c, 10001, "failed to get uploaded file: "+err.Error())
+		return
+	}
+
+	// 调用应用管理器上传
+	app, version, err := h.appManager.Upload(user.ID, user.Username, file)
+	if err != nil {
+		ErrorResponse(c, 30001, "failed to upload app: "+err.Error())
+		return
+	}
+
+	// 返回成功响应
+	SuccessResponse(c, gin.H{
+		"app_id":     app.ID,
+		"version_id": version.ID,
+		"name":       app.Name,
+		"version":    version.Version,
+		"channel":    version.Channel,
+		"arch":       version.Arch,
+		"module":     version.Module,
+		"commit_id":  version.CommitID,
+		"size":       version.Size,
+	})
+}
+
+// DeleteAppVersion 删除应用版本
+func (h *Handlers) DeleteAppVersion(c *gin.Context) {
+	user, err := h.GetCurrentUser(c)
+	if err != nil || user == nil {
+		ErrorResponse(c, 40001, "not authenticated")
+		return
+	}
+
+	appID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	versionID, _ := strconv.ParseInt(c.Param("version_id"), 10, 64)
+
+	// 删除版本
+	if err := h.appManager.DeleteVersion(user.ID, appID, versionID); err != nil {
+		ErrorResponse(c, 30001, "failed to delete version: "+err.Error())
+		return
+	}
+
+	SuccessResponse(c, nil)
+}
+
+// DeleteApp 删除应用及其所有版本
+func (h *Handlers) DeleteApp(c *gin.Context) {
+	user, err := h.GetCurrentUser(c)
+	if err != nil || user == nil {
+		ErrorResponse(c, 40001, "not authenticated")
+		return
+	}
+
+	appID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+
+	// 删除应用
+	if err := h.appManager.DeleteApp(user.ID, appID); err != nil {
+		ErrorResponse(c, 30001, "failed to delete app: "+err.Error())
+		return
+	}
+
+	SuccessResponse(c, nil)
+}

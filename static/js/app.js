@@ -15,10 +15,8 @@ const state = {
 // 检查登录状态
 async function checkLoginStatus() {
     try {
-        const response = await fetch('/api/user/info');
-        const data = await response.json();
-
-        if (data.code === 0 && data.data) {
+        const data = await apiRequest('/api/user/info', { silent: true });
+        if (data.data) {
             state.user = data.data;
             updateNavigation();
             return true;
@@ -62,7 +60,7 @@ async function logout(event) {
     event.preventDefault();
 
     try {
-        await fetch('/api/auth/logout', { method: 'POST' });
+        await apiRequest('/api/auth/logout', { method: 'POST', silent: true });
     } catch (error) {
         console.error('Logout error:', error);
     }
@@ -76,25 +74,75 @@ async function logout(event) {
 
 // API 请求封装
 async function apiRequest(url, options = {}) {
+    const { onProgress, silent, ...fetchOptions } = options;
+    
+    // 如果有进度回调，使用 XMLHttpRequest
+    if (onProgress) {
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            
+            xhr.upload.addEventListener('progress', (e) => {
+                if (e.lengthComputable) {
+                    onProgress(e.loaded, e.total);
+                }
+            });
+            
+            xhr.addEventListener('load', () => {
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    try {
+                        const data = JSON.parse(xhr.responseText);
+                        if (data.code !== 200) {
+                            reject(new Error(data.message));
+                        } else {
+                            resolve(data);
+                        }
+                    } catch (error) {
+                        reject(error);
+                    }
+                } else {
+                    reject(new Error(`HTTP ${xhr.status}`));
+                }
+            });
+            
+            xhr.addEventListener('error', () => {
+                reject(new Error('Network error'));
+            });
+            
+            xhr.open(fetchOptions.method || 'GET', url);
+            
+            // 设置 headers
+            if (fetchOptions.headers) {
+                Object.entries(fetchOptions.headers).forEach(([key, value]) => {
+                    xhr.setRequestHeader(key, value);
+                });
+            }
+            
+            xhr.send(fetchOptions.body);
+        });
+    }
+    
+    // 普通请求使用 fetch
     try {
         const response = await fetch(url, {
-            ...options,
+            ...fetchOptions,
             headers: {
                 'Content-Type': 'application/json',
-                ...options.headers
+                ...fetchOptions.headers
             }
         });
 
         const data = await response.json();
 
-        if (data.code !== 0) {
+        if (data.code !== 200) {
             throw new Error(data.message);
         }
 
         return data;
     } catch (error) {
         console.error('API request failed:', error);
-        alert('请求失败: ' + error.message);
+        if (!silent) {
+            alert('请求失败: ' + error.message);
+        }
         throw error;
     }
 }

@@ -5,18 +5,11 @@ let tokensData = [];
 // 加载 Token 列表
 async function loadTokens() {
     try {
-        const response = await fetch('/api/tokens');
-        const data = await response.json();
-        
-        if (data.code === 0) {
-            tokensData = data.data.items;
-            renderTokens();
-        } else {
-            alert('加载 Token 列表失败: ' + data.message);
-        }
+        const data = await apiRequest('/api/tokens');
+        tokensData = data.data.items;
+        renderTokens();
     } catch (error) {
         console.error('Failed to load tokens:', error);
-        alert('加载 Token 列表失败');
     }
 }
 
@@ -57,29 +50,18 @@ function formatDate(dateString) {
 // 创建 Token
 async function createToken(name) {
     try {
-        const response = await fetch('/api/tokens', {
+        const data = await apiRequest('/api/tokens', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
             body: JSON.stringify({
                 name: name
             })
         });
 
-        const data = await response.json();
-        
-        if (data.code === 0) {
-            document.getElementById('token-form').style.display = 'none';
-            document.getElementById('token-created').style.display = 'block';
-            document.getElementById('new-token-value').textContent = data.data.token;
-        } else {
-            alert('创建 Token 失败: ' + data.message);
-            closeModal();
-        }
+        document.getElementById('token-form').style.display = 'none';
+        document.getElementById('token-created').style.display = 'block';
+        document.getElementById('new-token-value').textContent = data.data.token;
     } catch (error) {
         console.error('Failed to create token:', error);
-        alert('创建 Token 失败');
         closeModal();
     }
 }
@@ -91,21 +73,14 @@ async function deleteToken(tokenId) {
     }
 
     try {
-        const response = await fetch(`/api/tokens/${tokenId}`, {
+        await apiRequest(`/api/tokens/${tokenId}`, {
             method: 'DELETE'
         });
 
-        const data = await response.json();
-        
-        if (data.code === 0) {
-            tokensData = tokensData.filter(t => t.id !== tokenId);
-            renderTokens();
-        } else {
-            alert('删除 Token 失败: ' + data.message);
-        }
+        tokensData = tokensData.filter(t => t.id !== tokenId);
+        renderTokens();
     } catch (error) {
         console.error('Failed to delete token:', error);
-        alert('删除 Token 失败');
     }
 }
 

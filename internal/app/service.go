@@ -60,7 +60,7 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 	}
 
 	// 验证文件类型
-	if !strings.HasSuffix(fileHeader.Filename, ".tar.xz") {
+	if !strings.HasSuffix(fileHeader.Filename, ".tar.xz") && !strings.HasSuffix(fileHeader.Filename, ".tgz") {
 		return nil, nil, fmt.Errorf("invalid file type, only .tar.xz is supported")
 	}
 
@@ -359,5 +359,6 @@ func extractBasename(filename string) string {
 	// 移除 .tar.xz 扩展名
 	basename = strings.TrimSuffix(basename, ".tar.xz")
 	basename = strings.TrimSuffix(basename, ".tar")
+	basename = strings.TrimSuffix(basename, ".tgz")
 	return basename
 }

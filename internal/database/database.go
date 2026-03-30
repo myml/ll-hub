@@ -65,6 +65,7 @@ func autoMigrate() error {
 		&model.Application{},
 		&model.AppVersion{},
 		&model.Token{},
+		&model.UploadTask{},
 	)
 }
 

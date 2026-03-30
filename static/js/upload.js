@@ -87,44 +87,21 @@ async function handleFileUpload(file) {
     formData.append('file', file);
 
     try {
-        // 使用 XMLHttpRequest 上传以支持进度条
-        const xhr = new XMLHttpRequest();
-        
-        xhr.upload.addEventListener('progress', (e) => {
-            if (e.lengthComputable) {
-                const percent = (e.loaded / e.total) * 100;
+        const data = await apiRequest('/api/apps/upload', {
+            method: 'POST',
+            body: formData,
+            headers: {}, // 不设置 Content-Type，让浏览器自动设置
+            onProgress: (loaded, total) => {
+                const percent = (loaded / total) * 100;
                 document.getElementById('progress-fill').style.width = percent + '%';
                 document.getElementById('upload-info').textContent = 
-                    `已上传 ${formatFileSize(e.loaded)} / ${formatFileSize(e.total)}`;
+                    `已上传 ${formatFileSize(loaded)} / ${formatFileSize(total)}`;
             }
         });
 
-        xhr.addEventListener('load', () => {
-            if (xhr.status === 200) {
-                const response = JSON.parse(xhr.responseText);
-                if (response.code === 0) {
-                    showUploadResult(response.data);
-                } else {
-                    alert('上传失败: ' + response.message);
-                    resetUpload();
-                }
-            } else {
-                alert('上传失败: 服务器错误');
-                resetUpload();
-            }
-        });
-
-        xhr.addEventListener('error', () => {
-            alert('上传失败: 网络错误');
-            resetUpload();
-        });
-
-        xhr.open('POST', '/api/apps/upload');
-        xhr.send(formData);
-
+        showUploadResult(data.data);
     } catch (error) {
         console.error('Upload error:', error);
-        alert('上传失败: ' + error.message);
         resetUpload();
     }
 }
