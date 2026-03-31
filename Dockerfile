@@ -1,5 +1,5 @@
 # 多阶段构建
-FROM golang:1.21-alpine AS builder
+FROM golang:1.25-alpine AS builder
 
 # 安装必要的工具
 RUN apk add --no-cache git make
@@ -23,7 +23,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o server ./cmd/serv
 FROM alpine:latest
 
 # 安装 OSTree
-RUN apk add --no-cache ostree
+RUN apk add --no-cache ostree ca-certificates && update-ca-certificates
 
 # 设置工作目录
 WORKDIR /app
