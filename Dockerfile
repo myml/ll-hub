@@ -30,7 +30,7 @@ WORKDIR /app
 
 # 从构建阶段复制可执行文件
 COPY --from=builder /app/server .
-COPY --from=builder /app/static .
+COPY --from=builder /app/static ./static
 
 # 创建必要的目录
 RUN mkdir -p /var/lib/linglong-hub/global /var/lib/linglong-hub/repos /tmp/uploads
