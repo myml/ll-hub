@@ -17,7 +17,7 @@ RUN go mod download
 COPY . .
 
 # 构建应用
-RUN go build -o server ./cmd/server
+RUN CGO_ENABLED=1 go build -o server ./cmd/server
 
 # 最终镜像
 FROM alpine:latest
