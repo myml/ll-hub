@@ -17,7 +17,7 @@ RUN go mod download
 COPY . .
 
 # 构建应用
-RUN CGO_ENABLED=1 go build -o server ./cmd/server
+RUN CGO_ENABLED=0 go build -o server ./cmd/server
 
 # 最终镜像
 FROM alpine:latest
@@ -30,6 +30,7 @@ WORKDIR /app
 
 # 从构建阶段复制可执行文件
 COPY --from=builder /app/server .
+COPY --form=builder /app/static .
 
 # 创建必要的目录
 RUN mkdir -p /var/lib/linglong-hub/global /var/lib/linglong-hub/repos /tmp/uploads

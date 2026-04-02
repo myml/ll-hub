@@ -7,7 +7,7 @@ import (
 	"github.com/wrj97/linglong-hub/internal/config"
 	"github.com/wrj97/linglong-hub/internal/model"
 	"gorm.io/driver/postgres"
-	"gorm.io/driver/sqlite"
+	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
