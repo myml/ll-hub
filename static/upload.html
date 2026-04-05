@@ -13,6 +13,7 @@
         </div>
         <div class="nav-menu">
             <a href="/">首页</a>
+            <a href="/static/guide.html">使用说明</a>
             <a href="/static/my-apps.html">我的应用</a>
             <a href="/static/upload.html">上传应用</a>
             <a href="/static/tokens.html">Token 管理</a>
@@ -39,6 +40,15 @@
                     <p>拖拽文件到此处或点击上传</p>
                     <span>支持 .tar.xz 文件，最大 2GB</span>
                 </div>
+            </div>
+        </div>
+
+        <div class="upload-hint">
+            <div class="hint-icon">💡</div>
+            <div class="hint-content">
+                <h3>推荐使用 ll-builder 推送应用</h3>
+                <p>通过 ll-builder 命令行工具可以更方便地推送应用，支持自动化和 CI/CD 集成。</p>
+                <a href="/static/guide.html" class="hint-link">查看详细使用说明 →</a>
             </div>
         </div>
 
@@ -145,6 +155,43 @@
         .description {
             color: #666;
             margin-bottom: 1rem;
+        }
+        .upload-hint {
+            display: flex;
+            gap: 1rem;
+            align-items: flex-start;
+            padding: 1.5rem;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border-radius: 8px;
+            margin: 2rem 0;
+        }
+        .hint-icon {
+            font-size: 2rem;
+            flex-shrink: 0;
+        }
+        .hint-content {
+            flex: 1;
+        }
+        .hint-content h3 {
+            color: #fff;
+            margin-bottom: 0.5rem;
+            font-size: 1.25rem;
+        }
+        .hint-content p {
+            color: rgba(255, 255, 255, 0.9);
+            margin-bottom: 1rem;
+        }
+        .hint-link {
+            color: #fff;
+            background: rgba(255, 255, 255, 0.2);
+            padding: 0.5rem 1rem;
+            border-radius: 4px;
+            text-decoration: none;
+            display: inline-block;
+            transition: background 0.3s;
+        }
+        .hint-link:hover {
+            background: rgba(255, 255, 255, 0.3);
         }
     </style>
 

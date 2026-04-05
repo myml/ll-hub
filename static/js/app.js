@@ -166,14 +166,14 @@ async function loadApps() {
 // 渲染应用列表
 function renderApps(apps) {
     const appsList = document.getElementById('apps-list');
-    
+
     if (apps.length === 0) {
         appsList.innerHTML = '<div class="empty-state">暂无应用</div>';
         return;
     }
 
     appsList.innerHTML = apps.map(app => `
-        <div class="app-card">
+        <div class="app-card" onclick="showInstallModal(${JSON.stringify(app).replace(/"/g, '&quot;')})" style="cursor: pointer;">
             <h3 class="app-name">${app.name}</h3>
             <p class="app-id">${app.id_str}</p>
             <p class="app-description">${app.description || '暂无描述'}</p>
@@ -184,6 +184,75 @@ function renderApps(apps) {
         </div>
     `).join('');
 }
+
+// 显示安装对话框
+function showInstallModal(app) {
+    const modal = document.getElementById('install-modal');
+    const appNameEl = document.getElementById('modal-app-name');
+    const appIdEl = document.getElementById('modal-app-id');
+    const appOwnerEl = document.getElementById('modal-app-owner');
+    const appKindEl = document.getElementById('modal-app-kind');
+    const appBaseEl = document.getElementById('modal-app-base');
+    const appDescEl = document.getElementById('modal-app-description');
+    const repoAddCmd = document.getElementById('repo-add-cmd');
+    const installCmd = document.getElementById('install-cmd');
+
+    appNameEl.textContent = app.name;
+    appIdEl.textContent = app.id_str;
+    appOwnerEl.textContent = '@' + app.owner.username;
+    appKindEl.textContent = app.kind;
+
+    if (app.base) {
+        appBaseEl.textContent = app.base;
+    } else {
+        appBaseEl.textContent = '-';
+    }
+
+    appDescEl.textContent = app.description || '暂无描述';
+    repoAddCmd.textContent = `ll-cli repo add ${app.owner.username} https://hub-test.linyaps.org.cn`;
+    installCmd.textContent = `ll-cli install ${app.id_str}`;
+
+    modal.style.display = 'flex';
+}
+
+// 关闭安装对话框
+function closeInstallModal() {
+    const modal = document.getElementById('install-modal');
+    modal.style.display = 'none';
+}
+
+// 复制到剪贴板
+function copyToClipboard(elementId) {
+    const element = document.getElementById(elementId);
+    const text = element.textContent;
+
+    navigator.clipboard.writeText(text).then(() => {
+        const btn = event.target;
+        const originalText = btn.textContent;
+        btn.textContent = '已复制';
+        setTimeout(() => {
+            btn.textContent = originalText;
+        }, 2000);
+    }).catch(err => {
+        console.error('复制失败:', err);
+        alert('复制失败，请手动复制');
+    });
+}
+
+// 点击模态框外部关闭
+document.addEventListener('click', (event) => {
+    const modal = document.getElementById('install-modal');
+    if (event.target === modal) {
+        closeInstallModal();
+    }
+});
+
+// 按 ESC 键关闭模态框
+document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+        closeInstallModal();
+    }
+});
 
 // 渲染分页
 function renderPagination(total) {

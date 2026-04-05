@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>使用说明 - Linglong Hub</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-brand">
+            <a href="/">Linglong Hub</a>
+        </div>
+        <div class="nav-menu">
+            <a href="/">首页</a>
+            <a href="/static/guide.html">使用说明</a>
+            <a href="/static/my-apps.html">我的应用</a>
+            <a href="/static/upload.html">上传应用</a>
+            <a href="/static/tokens.html">Token 管理</a>
+        </div>
+        <div class="nav-user" id="nav-user">
+            <a href="/auth/github" class="btn-login">GitHub 登录</a>
+        </div>
+    </nav>
+
+    <main class="container">
+        <div class="guide-container">
+            <h1>Linglong Hub 使用说明</h1>
+
+            <section class="guide-section">
+                <h2>简介</h2>
+                <p>每个用户都有单独的仓库，无需担心 appid 冲突。打开 <a href="https://hub-test.linyaps.org.cn" target="_blank">https://hub-test.linyaps.org.cn</a> 使用 GitHub 登录即可开始使用。</p>
+            </section>
+
+            <section class="guide-section">
+                <h2>开发者使用 ll-builder 推送应用</h2>
+                <div class="guide-steps">
+                    <div class="step">
+                        <div class="step-number">1</div>
+                        <div class="step-content">
+                            <h3>登录平台创建 Token</h3>
+                            <p>在 Token 管理页面创建认证 Token，用于后续推送操作。</p>
+                        </div>
+                    </div>
+                    <div class="step">
+                        <div class="step-number">2</div>
+                        <div class="step-content">
+                            <h3>配置环境变量</h3>
+                            <p>设置 GitHub 用户名和 Token：</p>
+                            <div class="code-block">
+                                <pre><code>export LINGLONG_USERNAME=$github_username
+export LINGLONG_PASSWORD=$token</code></pre>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="step">
+                        <div class="step-number">3</div>
+                        <div class="step-content">
+                            <h3>添加仓库</h3>
+                            <p>使用 ll-builder 添加您的仓库：</p>
+                            <div class="code-block">
+                                <pre><code>ll-builder repo add $github_username https://hub-test.linyaps.org.cn</code></pre>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="step">
+                        <div class="step-number">4</div>
+                        <div class="step-content">
+                            <h3>推送应用</h3>
+                            <p>使用 ll-builder 推送应用到仓库：</p>
+                            <div class="code-block">
+                                <pre><code>ll-builder push --repo $github_username</code></pre>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="guide-section">
+                <h2>用户使用 ll-cli 安装应用</h2>
+                <div class="guide-steps">
+                    <div class="step">
+                        <div class="step-number">1</div>
+                        <div class="step-content">
+                            <h3>添加信任的开发者仓库</h3>
+                            <p>使用 ll-cli 添加您信任的开发者：</p>
+                            <div class="code-block">
+                                <pre><code>ll-cli repo add $github_username https://hub-test.linyaps.org.cn</code></pre>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="step">
+                        <div class="step-number">2</div>
+                        <div class="step-content">
+                            <h3>安装应用</h3>
+                            <p>使用 ll-cli 安装应用：</p>
+                            <div class="code-block">
+                                <pre><code>ll-cli install xxx</code></pre>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="guide-section">
+                <h2>更多帮助</h2>
+                <p>如需更多帮助，请访问 <a href="https://github.com/weilinfox/linglong" target="_blank">Linglong 项目主页</a> 或查阅相关文档。</p>
+            </section>
+        </div>
+    </main>
+
+    <footer class="footer">
+        <p>&copy; 2024 Linglong Hub. All rights reserved.</p>
+    </footer>
+
+    <script src="/static/js/app.js"></script>
+</body>
+</html>

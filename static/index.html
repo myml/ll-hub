@@ -13,6 +13,7 @@
         </div>
         <div class="nav-menu">
             <a href="/">首页</a>
+            <a href="/static/guide.html">使用说明</a>
             <a href="/static/my-apps.html">我的应用</a>
             <a href="/static/upload.html">上传应用</a>
             <a href="/static/tokens.html">Token 管理</a>
@@ -51,6 +52,64 @@
             </div>
         </section>
     </main>
+
+    <div id="install-modal" class="modal" style="display: none;">
+        <div class="modal-content install-modal-content">
+            <div class="modal-header">
+                <h2 id="modal-app-name">应用名称</h2>
+                <button class="modal-close" onclick="closeInstallModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="app-info-banner">
+                    <div class="app-info-item">
+                        <span class="app-info-label">应用 ID</span>
+                        <span class="app-info-value" id="modal-app-id"></span>
+                    </div>
+                    <div class="app-info-item">
+                        <span class="app-info-label">开发者</span>
+                        <span class="app-info-value" id="modal-app-owner"></span>
+                    </div>
+                    <div class="app-info-item">
+                        <span class="app-info-label">类型</span>
+                        <span class="app-info-value app-kind-badge" id="modal-app-kind"></span>
+                    </div>
+                    <div class="app-info-item">
+                        <span class="app-info-label">Base</span>
+                        <span class="app-info-value" id="modal-app-base"></span>
+                    </div>
+                </div>
+                <div class="app-description-banner">
+                    <span class="app-info-label">描述</span>
+                    <p id="modal-app-description"></p>
+                </div>
+                <div class="install-step">
+                    <div class="step-number">1</div>
+                    <div class="step-content">
+                        <h3>添加仓库</h3>
+                        <p>将开发者添加为信任的仓库：</p>
+                        <div class="code-block">
+                            <pre><code id="repo-add-cmd">ll-cli repo add xxx https://hub-test.linyaps.org.cn</code></pre>
+                            <button class="copy-btn" onclick="copyToClipboard('repo-add-cmd')">复制</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="install-step">
+                    <div class="step-number">2</div>
+                    <div class="step-content">
+                        <h3>安装应用</h3>
+                        <p>使用 ll-cli 安装应用：</p>
+                        <div class="code-block">
+                            <pre><code id="install-cmd">ll-cli install xxx</code></pre>
+                            <button class="copy-btn" onclick="copyToClipboard('install-cmd')">复制</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn-primary" onclick="closeInstallModal()">关闭</button>
+            </div>
+        </div>
+    </div>
 
     <footer class="footer">
         <p>&copy; 2024 Linglong Hub. All rights reserved.</p>
