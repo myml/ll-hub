@@ -18,7 +18,7 @@ func (h *Handlers) ListTokens(c *gin.Context) {
 	}
 
 	var tokens []model.Token
-	database.DB.Where("user_id = ? AND deleted_at IS NULL", user.ID).Find(&tokens)
+	database.DB.Where("user_id = ?", user.ID).Find(&tokens)
 
 	items := make([]gin.H, 0, len(tokens))
 	for _, t := range tokens {

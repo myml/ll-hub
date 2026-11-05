@@ -26,7 +26,7 @@ func ValidateAPIToken(token string) (*model.Token, error) {
 	var tokenRecord model.Token
 
 	// 查询 Token（未过期且未删除）
-	err := database.DB.Where("token_hash = ? AND deleted_at IS NULL", token).
+	err := database.DB.Where("token_hash = ?", token).
 		First(&tokenRecord).Error
 	if err != nil {
 		return nil, fmt.Errorf("invalid token")
@@ -66,7 +66,7 @@ func CreateToken(userID int64, name string, scopes string, expireDays int) (*mod
 	return token, nil
 }
 
-// RevokeToken 撤销 Token（软删除）
+// RevokeToken 撤销 Token（物理删除）
 func RevokeToken(tokenID int64) error {
 	return database.DB.Delete(&model.Token{}, tokenID).Error
 }

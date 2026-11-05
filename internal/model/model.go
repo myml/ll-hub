@@ -10,14 +10,13 @@ import (
 
 // User 用户表
 type User struct {
-	ID        int64      `gorm:"primaryKey;autoIncrement" json:"id"`
-	GithubID  string     `gorm:"type:varchar(64);uniqueIndex;not null" json:"github_id"`
-	Username  string     `gorm:"type:varchar(64);uniqueIndex;not null;index" json:"username"`
-	Nickname  string     `gorm:"type:varchar(128);not null" json:"nickname"`
-	AvatarURL string     `gorm:"type:varchar(512)" json:"avatar_url"`
-	CreatedAt time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`
-	UpdatedAt time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"updated_at"`
-	DeletedAt *time.Time `gorm:"index" json:"deleted_at,omitempty"`
+	ID        int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	GithubID  string    `gorm:"type:varchar(64);uniqueIndex;not null" json:"github_id"`
+	Username  string    `gorm:"type:varchar(64);uniqueIndex;not null;index" json:"username"`
+	Nickname  string    `gorm:"type:varchar(128);not null" json:"nickname"`
+	AvatarURL string    `gorm:"type:varchar(512)" json:"avatar_url"`
+	CreatedAt time.Time `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`
+	UpdatedAt time.Time `gorm:"not null;default:CURRENT_TIMESTAMP" json:"updated_at"`
 
 	// 关联
 	Applications []Application `gorm:"foreignKey:UserID" json:"applications,omitempty"`
@@ -31,16 +30,15 @@ func (User) TableName() string {
 
 // Application 应用表
 type Application struct {
-	ID          int64      `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID      int64      `gorm:"not null;index" json:"user_id"`
-	Name        string     `gorm:"type:varchar(128);not null;index" json:"name"`
-	IDStr       string     `gorm:"type:varchar(256);not null;index" json:"id_str"`
-	Description string     `gorm:"type:text" json:"description"`
-	Kind        string     `gorm:"type:varchar(32);not null" json:"kind"`
-	Base        string     `gorm:"type:varchar(128)" json:"base"`
-	CreatedAt   time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`
-	UpdatedAt   time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"updated_at"`
-	DeletedAt   *time.Time `gorm:"index" json:"deleted_at,omitempty"`
+	ID          int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID      int64     `gorm:"not null;index;uniqueIndex:uk_user_app" json:"user_id"`
+	Name        string    `gorm:"type:varchar(128);not null;index" json:"name"`
+	IDStr       string    `gorm:"type:varchar(256);not null;index;uniqueIndex:uk_user_app" json:"id_str"`
+	Description string    `gorm:"type:text" json:"description"`
+	Kind        string    `gorm:"type:varchar(32);not null" json:"kind"`
+	Base        string    `gorm:"type:varchar(128)" json:"base"`
+	CreatedAt   time.Time `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`
+	UpdatedAt   time.Time `gorm:"not null;default:CURRENT_TIMESTAMP" json:"updated_at"`
 
 	// 关联
 	User     User         `gorm:"foreignKey:UserID" json:"user,omitempty"`
@@ -54,17 +52,16 @@ func (Application) TableName() string {
 
 // AppVersion 应用版本表
 type AppVersion struct {
-	ID         int64      `gorm:"primaryKey;autoIncrement" json:"id"`
-	AppID      int64      `gorm:"not null;index;uniqueIndex:uk_app_version" json:"app_id"`
-	Version    string     `gorm:"type:varchar(64);not null;index;uniqueIndex:uk_app_version" json:"version"`
-	Channel    string     `gorm:"type:varchar(32);not null;index;uniqueIndex:uk_app_version" json:"channel"`
-	Arch       string     `gorm:"type:varchar(32);not null;uniqueIndex:uk_app_version" json:"arch"`
-	Module     string     `gorm:"type:varchar(32);not null;uniqueIndex:uk_app_version" json:"module"`
-	CommitID   string     `gorm:"type:varchar(64);not null;index" json:"commit_id"`
-	Size       int64      `gorm:"not null" json:"size"`
-	CreatedAt  time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`
-	UploadedAt time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"uploaded_at"`
-	DeletedAt  *time.Time `gorm:"index" json:"deleted_at,omitempty"`
+	ID         int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	AppID      int64     `gorm:"not null;index;uniqueIndex:uk_app_version" json:"app_id"`
+	Version    string    `gorm:"type:varchar(64);not null;index;uniqueIndex:uk_app_version" json:"version"`
+	Channel    string    `gorm:"type:varchar(32);not null;index;uniqueIndex:uk_app_version" json:"channel"`
+	Arch       string    `gorm:"type:varchar(32);not null;uniqueIndex:uk_app_version" json:"arch"`
+	Module     string    `gorm:"type:varchar(32);not null;uniqueIndex:uk_app_version" json:"module"`
+	CommitID   string    `gorm:"type:varchar(64);not null;index" json:"commit_id"`
+	Size       int64     `gorm:"not null" json:"size"`
+	CreatedAt  time.Time `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`
+	UploadedAt time.Time `gorm:"not null;default:CURRENT_TIMESTAMP" json:"uploaded_at"`
 
 	// 关联
 	Application Application `gorm:"foreignKey:AppID" json:"application,omitempty"`
@@ -85,7 +82,6 @@ type Token struct {
 	ExpiresAt  *time.Time `json:"expires_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
 	CreatedAt  time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`
-	DeletedAt  *time.Time `gorm:"index" json:"deleted_at,omitempty"`
 
 	// 关联
 	User User `gorm:"foreignKey:UserID" json:"user,omitempty"`
@@ -98,17 +94,16 @@ func (Token) TableName() string {
 
 // UploadTask 上传任务表
 type UploadTask struct {
-	ID        int64      `gorm:"primaryKey;autoIncrement" json:"id"`
-	TaskID    string     `gorm:"type:varchar(64);uniqueIndex;not null" json:"task_id"`
-	UserID    int64      `gorm:"not null;index" json:"user_id"`
-	Ref       string     `gorm:"type:varchar(256);not null" json:"ref"`
-	RepoName  string     `gorm:"type:varchar(128);not null" json:"repo_name"`
-	Status    string     `gorm:"type:varchar(32);not null;default:'pending'" json:"status"` // pending, uploading, processing, complete, failed
-	WatchID   string     `gorm:"type:varchar(64)" json:"watch_id"`
-	FilePath  string     `gorm:"type:varchar(512)" json:"file_path"`
-	CreatedAt time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`
-	UpdatedAt time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"updated_at"`
-	DeletedAt *time.Time `gorm:"index" json:"deleted_at,omitempty"`
+	ID        int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	TaskID    string    `gorm:"type:varchar(64);uniqueIndex;not null" json:"task_id"`
+	UserID    int64     `gorm:"not null;index" json:"user_id"`
+	Ref       string    `gorm:"type:varchar(256);not null" json:"ref"`
+	RepoName  string    `gorm:"type:varchar(128);not null" json:"repo_name"`
+	Status    string    `gorm:"type:varchar(32);not null;default:'pending'" json:"status"` // pending, uploading, processing, complete, failed
+	WatchID   string    `gorm:"type:varchar(64)" json:"watch_id"`
+	FilePath  string    `gorm:"type:varchar(512)" json:"file_path"`
+	CreatedAt time.Time `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`
+	UpdatedAt time.Time `gorm:"not null;default:CURRENT_TIMESTAMP" json:"updated_at"`
 
 	// 关联
 	User User `gorm:"foreignKey:UserID" json:"user,omitempty"`

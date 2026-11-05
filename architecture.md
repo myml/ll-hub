@@ -353,31 +353,31 @@ main/org.deepin.base/23.1.0.3/x86_64/binary
 │ id (PK)         │◄──────│ id (PK)         │◄──────│ id (PK)         │
 │ github_id       │       │ user_id (FK)    │       │ app_id (FK)     │
 │ username        │       │ name            │       │ version         │
-│ nickname        │       │ id              │       │ channel         │
+│ nickname        │       │ id_str          │       │ channel         │
 │ avatar_url      │       │ description     │       │ arch            │
 │ created_at      │       │ kind            │       │ module          │
 │ updated_at      │       │ base            │       │ commit_id       │
-│ deleted_at      │       │ created_at      │       │ size            │
-└─────────────────┘       │ updated_at      │       │ created_at      │
-                          │ deleted_at      │       │ uploaded_at     │
-                          └─────────────────┘       │ deleted_at      │
+└─────────────────┘       │ created_at      │       │ size            │
+                          │ updated_at      │       │ created_at      │
+                          └─────────────────┘       │ uploaded_at     │
                                                     └─────────────────┘
 ┌─────────────────┐
-│   tokens        │
-├─────────────────┤       ┌─────────────────┐
-│ id (PK)         │       │ user_sessions   │
-│ user_id (FK)    │───┐   ├─────────────────┤
-│ token_hash      │   │   │ id (PK)         │
-│ name            │   │   │ user_id (FK)    │
-│ scopes          │   │   │ jwt_token       │
-│ expires_at      │   │   │ expires_at      │
-│ last_used_at    │   │   │ created_at      │
-│ created_at      │   │   │ last_used_at    │
-│ deleted_at      │   └───│ deleted_at      │
+│   tokens        │       ┌─────────────────┐
+├─────────────────┤       │ user_sessions   │
+│ id (PK)         │       ├─────────────────┤
+│ user_id (FK)    │       │ id (PK)         │
+│ token_hash      │       │ user_id (FK)    │
+│ name            │       │ jwt_token       │
+│ scopes          │       │ expires_at      │
+│ expires_at      │       │ created_at      │
+│ last_used_at    │       │ last_used_at    │
+│ created_at      │       │                 │
 └─────────────────┘       └─────────────────┘
 ```
 
 ### 5.2 表结构定义
+
+> 说明：删除版本、删除应用、撤销 Token 均为**物理删除**（直接 `DELETE`），表结构中没有 `deleted_at` 软删除字段。
 
 #### 5.2.1 users 表
 
@@ -390,7 +390,6 @@ main/org.deepin.base/23.1.0.3/x86_64/binary
 | avatar_url | VARCHAR(512) | NULL | 头像 URL |
 | created_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP ON UPDATE | 更新时间 |
-| deleted_at | TIMESTAMP | NULL, INDEX | 软删除时间 |
 
 #### 5.2.2 applications 表
 
@@ -405,13 +404,11 @@ main/org.deepin.base/23.1.0.3/x86_64/binary
 | base | VARCHAR(128) | NULL | 基础应用（如 org.deepin.foundation/20.0.2）|
 | created_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP ON UPDATE | 更新时间 |
-| deleted_at | TIMESTAMP | NULL, INDEX | 软删除时间 |
 
 **索引：**
 - `idx_user_id`: `(user_id)`
 - `idx_name`: `(name)`
 - `idx_id_str`: `(id_str)`
-- `idx_user_deleted`: `(user_id, deleted_at)`
 
 #### 5.2.3 app_versions 表
 
@@ -427,7 +424,6 @@ main/org.deepin.base/23.1.0.3/x86_64/binary
 | size | BIGINT | NOT NULL | 文件大小（字节）|
 | created_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | 创建时间 |
 | uploaded_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | 上传时间 |
-| deleted_at | TIMESTAMP | NULL, INDEX | 软删除时间 |
 
 **索引：**
 - `idx_app_id`: `(app_id)`
@@ -451,7 +447,6 @@ main/org.deepin.base/23.1.0.3/x86_64/binary
 | expires_at | TIMESTAMP | NULL | 过期时间 |
 | last_used_at | TIMESTAMP | NULL | 最后使用时间 |
 | created_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | 创建时间 |
-| deleted_at | TIMESTAMP | NULL, INDEX | 软删除时间 |
 
 **索引：**
 - `idx_user_id`: `(user_id)`
@@ -467,7 +462,6 @@ main/org.deepin.base/23.1.0.3/x86_64/binary
 | expires_at | TIMESTAMP | NOT NULL | 过期时间 |
 | created_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | 创建时间 |
 | last_used_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP ON UPDATE | 最后使用时间 |
-| deleted_at | TIMESTAMP | NULL, INDEX | 软删除时间 |
 
 ### 5.3 数据库迁移策略
 
@@ -1943,7 +1937,6 @@ test('upload application flow', async ({ page }) => {
 | Tar.xz | 使用 LZMA 压缩的 tar 归档文件 |
 | OAuth2 | 开放授权协议，用于第三方应用认证 |
 | JWT | JSON Web Token，安全的身份认证令牌 |
-| Soft Delete | 软删除，通过标记删除而非物理删除 |
 
 ---
 

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/wrj97/linglong-hub/internal/database"
 	"github.com/wrj97/linglong-hub/internal/model"
@@ -41,6 +42,10 @@ type Manager struct {
 	signManager   *sign.Manager
 	tempDir       string
 	maxFileSize   int64
+
+	// uploadLocks 按「用户 + 应用」串行化上传，避免并发请求互相覆盖 ref
+	// 或同时插入重复版本记录（单实例部署下的进程内锁）
+	uploadLocks sync.Map // map[string]*sync.Mutex
 }
 
 // NewManager 创建应用管理器
@@ -127,6 +132,11 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 		return nil, nil, fmt.Errorf("missing required field: arch")
 	}
 
+	// 同一用户同一应用的上传串行化，避免并发请求同时通过版本检查、
+	// 互相覆盖 ref 或插入重复版本；不同应用之间仍可并行
+	unlock := m.lockUpload(username + "|" + appInfo.ID)
+	defer unlock()
+
 	// 计算解压后的大小
 	extractedSize := m.calculateDirSize(tempDir)
 
@@ -152,7 +162,11 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 			Base:        appInfo.Base,
 		}
 		if err := database.DB.Create(&app).Error; err != nil {
-			return nil, nil, fmt.Errorf("failed to create application: %w", err)
+			// 并发创建同一应用时唯一索引会冲突，复用已经写入的记录
+			if requeryErr := database.DB.Where("user_id = ? AND id_str = ?", userID, appInfo.ID).First(&app).Error; requeryErr != nil {
+				return nil, nil, fmt.Errorf("failed to create application: %w", err)
+			}
+			createdApp = false
 		}
 	} else {
 		// 应用已存在，更新应用信息
@@ -167,7 +181,7 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 
 	// 检查版本是否已存在
 	var existingVersion model.AppVersion
-	err = database.DB.Where("app_id = ? AND version = ? AND channel = ? AND arch = ? AND module = ? AND deleted_at IS NULL",
+	err = database.DB.Where("app_id = ? AND version = ? AND channel = ? AND arch = ? AND module = ?",
 		app.ID, appInfo.Version, appInfo.Channel, appInfo.Arch[0], appInfo.Module).First(&existingVersion).Error
 
 	if err == nil {
@@ -212,9 +226,17 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 	}
 
 	if err := database.DB.Create(&version).Error; err != nil {
-		// 补偿：删除刚创建的 ref，避免仓库里留下无法追溯的提交。
-		// 并发上传同版本时 ref 可能已被其他请求改写，只有仍指向本次 commit 才删除。
-		if current, resolveErr := m.ostreeManager.ResolveRef(username, ref); resolveErr == nil && current == commitID {
+		// 补偿：并发上传同版本时唯一索引会让其中一个失败。
+		// 若胜出的记录已经写入，把 ref 恢复为它指向的 commit，保证 ref 与数据库一致；
+		// 没有胜出记录时，只有 ref 仍指向本次 commit 才删除。
+		var winner model.AppVersion
+		winnerErr := database.DB.Where("app_id = ? AND version = ? AND channel = ? AND arch = ? AND module = ?",
+			app.ID, appInfo.Version, appInfo.Channel, appInfo.Arch[0], appInfo.Module).First(&winner).Error
+		if winnerErr == nil && winner.CommitID != "" && winner.CommitID != commitID {
+			if setErr := m.ostreeManager.SetRef(username, ref, winner.CommitID); setErr != nil {
+				log.Printf("failed to restore ref %s to %s: %v", ref, winner.CommitID, setErr)
+			}
+		} else if current, resolveErr := m.ostreeManager.ResolveRef(username, ref); resolveErr == nil && current == commitID {
 			if delErr := m.ostreeManager.DeleteRef(username, ref); delErr != nil {
 				log.Printf("failed to rollback ref %s: %v", ref, delErr)
 			}
@@ -234,7 +256,7 @@ func (m *Manager) DeleteVersion(userID int64, appID, versionID int64) error {
 	var version model.AppVersion
 	err := database.DB.
 		Joins("JOIN applications ON app_versions.app_id = applications.id").
-		Where("app_versions.id = ? AND applications.user_id = ? AND app_versions.deleted_at IS NULL", versionID, userID).
+		Where("app_versions.id = ? AND applications.user_id = ?", versionID, userID).
 		First(&version).Error
 
 	if err != nil {
@@ -292,7 +314,7 @@ func (m *Manager) DeleteApp(userID int64, appID int64) error {
 
 	// 查询所有版本
 	var versions []model.AppVersion
-	if err := database.DB.Where("app_id = ? AND deleted_at IS NULL", appID).Find(&versions).Error; err != nil {
+	if err := database.DB.Where("app_id = ?", appID).Find(&versions).Error; err != nil {
 		return fmt.Errorf("failed to query versions: %w", err)
 	}
 
@@ -322,6 +344,14 @@ func (m *Manager) DeleteApp(userID int64, appID int64) error {
 	m.pruneAsync(user.Username)
 
 	return nil
+}
+
+// lockUpload 获取「用户 + 应用」维度的上传锁，返回解锁函数
+func (m *Manager) lockUpload(key string) func() {
+	value, _ := m.uploadLocks.LoadOrStore(key, &sync.Mutex{})
+	mutex := value.(*sync.Mutex)
+	mutex.Lock()
+	return mutex.Unlock
 }
 
 // pruneAsync 异步清理用户仓库中不再被引用的对象

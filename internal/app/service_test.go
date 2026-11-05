@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/wrj97/linglong-hub/internal/config"
@@ -285,6 +286,100 @@ func TestUploadRejectsDuplicateVersionWithinUser(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("错误信息不符: %v", err)
+	}
+}
+
+// makeFileHeader 把包内容包装成 multipart.FileHeader（在测试主 goroutine 中调用）
+func makeFileHeader(t *testing.T, pkg []byte) *multipart.FileHeader {
+	t.Helper()
+
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	part, err := writer.CreateFormFile("file", "app.tgz")
+	if err != nil {
+		t.Fatalf("创建 multipart 失败: %v", err)
+	}
+	if _, err := part.Write(pkg); err != nil {
+		t.Fatalf("写入 multipart 失败: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("关闭 multipart 失败: %v", err)
+	}
+
+	reader := multipart.NewReader(bytes.NewReader(buf.Bytes()), writer.Boundary())
+	form, err := reader.ReadForm(32 << 20)
+	if err != nil {
+		t.Fatalf("解析 multipart 失败: %v", err)
+	}
+	t.Cleanup(func() { _ = form.RemoveAll() })
+
+	files := form.File["file"]
+	if len(files) != 1 {
+		t.Fatalf("期望 1 个文件，实际 %d", len(files))
+	}
+	return files[0]
+}
+
+// TestConcurrentUploadSameVersion 验证并发上传同一版本时只有一次成功，
+// 不产生重复记录，也不会把 ref 改写成失败请求的 commit。
+func TestConcurrentUploadSameVersion(t *testing.T) {
+	m := newTestManager(t)
+	pkg := buildAppPackage(t, "org.example.app", "3.0.0")
+
+	// 在测试主 goroutine 中准备好两个独立的 form，避免在子 goroutine 里调用 t.Fatalf
+	headers := []*multipart.FileHeader{
+		makeFileHeader(t, pkg),
+		makeFileHeader(t, pkg),
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, len(headers))
+	for _, header := range headers {
+		wg.Add(1)
+		go func(fh *multipart.FileHeader) {
+			defer wg.Done()
+			_, _, err := m.Upload(1, "alice", fh)
+			errs <- err
+		}(header)
+	}
+	wg.Wait()
+	close(errs)
+
+	success, duplicate := 0, 0
+	for err := range errs {
+		switch {
+		case err == nil:
+			success++
+		case strings.Contains(err.Error(), "already exists"):
+			duplicate++
+		default:
+			t.Fatalf("非预期错误: %v", err)
+		}
+	}
+	if success != 1 || duplicate != 1 {
+		t.Fatalf("期望 1 成功 1 重复，实际 success=%d duplicate=%d", success, duplicate)
+	}
+
+	// 数据库只有一条版本记录
+	var count int64
+	if err := database.DB.Model(&model.AppVersion{}).Where("version = ?", "3.0.0").Count(&count).Error; err != nil {
+		t.Fatalf("查询版本失败: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("期望 1 条版本记录，实际 %d", count)
+	}
+
+	// ref 仍然存在，且与数据库中的 commit 一致
+	var version model.AppVersion
+	if err := database.DB.Where("version = ?", "3.0.0").First(&version).Error; err != nil {
+		t.Fatalf("查询版本失败: %v", err)
+	}
+	current, err := m.ostreeManager.ResolveRef("alice", "main/org.example.app/3.0.0/x86_64/binary")
+	if err != nil {
+		t.Fatalf("ref 丢失: %v", err)
+	}
+	if current != version.CommitID {
+		t.Fatalf("ref 指向 %s，数据库记录 %s", current, version.CommitID)
 	}
 }
 

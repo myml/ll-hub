@@ -48,8 +48,7 @@ func (h *Handlers) FuzzySearchApp(c *gin.Context) {
 
 	// 构建查询
 	query := database.DB.Model(&model.Application{}).
-		Joins("JOIN app_versions ON applications.id = app_versions.app_id").
-		Where("applications.deleted_at IS NULL AND app_versions.deleted_at IS NULL")
+		Joins("JOIN app_versions ON applications.id = app_versions.app_id")
 
 	// 按 appId 模糊匹配
 	if req.AppID != "" {

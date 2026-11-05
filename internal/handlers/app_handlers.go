@@ -17,7 +17,7 @@ func (h *Handlers) ListApps(c *gin.Context) {
 	q := c.Query("q")
 	userID := c.Query("user_id")
 
-	query := database.DB.Model(&model.Application{}).Where("deleted_at IS NULL")
+	query := database.DB.Model(&model.Application{})
 
 	// 按用户过滤
 	if userID != "" {
@@ -60,8 +60,8 @@ func (h *Handlers) ListApps(c *gin.Context) {
 	if len(appIDs) > 0 {
 		database.DB.Model(&model.AppVersion{}).
 			Select("app_id, version").
-			Where("app_id IN ? AND deleted_at IS NULL", appIDs).
-			Where("(app_id, created_at) IN (SELECT app_id, MAX(created_at) FROM app_versions WHERE deleted_at IS NULL GROUP BY app_id)").
+			Where("app_id IN ?", appIDs).
+			Where("(app_id, created_at) IN (SELECT app_id, MAX(created_at) FROM app_versions GROUP BY app_id)").
 			Find(&latestVersions)
 	}
 	latestVersionMap := make(map[int64]string)
@@ -78,7 +78,7 @@ func (h *Handlers) ListApps(c *gin.Context) {
 	if len(appIDs) > 0 {
 		database.DB.Model(&model.AppVersion{}).
 			Select("app_id, count(*) as count").
-			Where("app_id IN ? AND deleted_at IS NULL", appIDs).
+			Where("app_id IN ?", appIDs).
 			Group("app_id").
 			Find(&versionCounts)
 	}
@@ -165,7 +165,7 @@ func (h *Handlers) ListAppVersions(c *gin.Context) {
 
 	// 查询版本
 	query := database.DB.Model(&model.AppVersion{}).
-		Where("app_id = ? AND deleted_at IS NULL", appID)
+		Where("app_id = ?", appID)
 
 	var total int64
 	query.Count(&total)

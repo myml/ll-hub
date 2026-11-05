@@ -182,8 +182,13 @@ func (m *Manager) EnsureUserRepo(username string) error {
 
 	// 检查仓库目录是否存在
 	if _, err := os.Stat(repoPath); os.IsNotExist(err) {
-		// 仓库不存在，初始化
-		return m.InitRepo(repoPath)
+		// 仓库不存在，初始化；并发上传时可能已被其他请求创建
+		if initErr := m.InitRepo(repoPath); initErr != nil {
+			if _, refErr := m.runOstree(repoPath, "refs", "--list"); refErr != nil {
+				return initErr
+			}
+		}
+		return nil
 	}
 
 	// 检查是否是有效的 OSTree 仓库
@@ -297,6 +302,18 @@ func (m *Manager) ListRefs(username string) ([]string, error) {
 	}
 
 	return refs, nil
+}
+
+// SetRef 强制把引用指向指定 commit（并发冲突时用于恢复 ref 与数据库一致）
+func (m *Manager) SetRef(username, ref, commitID string) error {
+	repoPath := m.UserRepoPath(username)
+
+	output, err := m.runOstree(repoPath, "refs", "--create="+ref, "--force", commitID)
+	if err != nil {
+		return fmt.Errorf("设置引用 %s -> %s 失败: %w, 输出: %s", ref, commitID, err, output)
+	}
+
+	return m.updateSummary(repoPath)
 }
 
 // ResolveRef 返回引用当前指向的 commit id
