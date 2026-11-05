@@ -76,6 +76,11 @@ func (m *Manager) CommitDir(dir, username, channel, appID, version, arch, module
 		return "", fmt.Errorf("OSTree commit 失败: %w, 输出: %s", err, output)
 	}
 
+	// 刷新 summary，客户端通过 /repos/<user>/summary 解析可用 ref
+	if err := m.updateSummary(repoPath); err != nil {
+		return "", fmt.Errorf("刷新 summary 失败: %w", err)
+	}
+
 	// 获取 commit 的 checksum
 	output, err = m.runOstree(repoPath, "rev-parse", ref)
 	if err != nil {

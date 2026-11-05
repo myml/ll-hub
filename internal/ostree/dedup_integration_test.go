@@ -31,6 +31,11 @@ func TestDedupWithRealOSTree(t *testing.T) {
 		t.Fatalf("bob 提交失败: %v", err)
 	}
 
+	// 提交后必须生成 summary，客户端要能通过 summary 解析到 ref
+	if _, err := os.Stat(filepath.Join(manager.UserRepoPath("alice"), "summary")); err != nil {
+		t.Fatalf("commit 后应生成 summary: %v", err)
+	}
+
 	// commit 元数据里带时间戳，两个 commit id 通常不同，但内容对象应当一致
 	if aliceCommit == "" || bobCommit == "" {
 		t.Fatal("commit id 不应为空")

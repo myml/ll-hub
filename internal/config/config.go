@@ -53,6 +53,7 @@ type OSTreeConfig struct {
 	ReposBase     string
 	CollectionID  string
 	SignKeyPath   string        // ed25519 签名密钥文件路径
+	SignEnabled   bool          // 是否对 commit/summary 签名
 	DedupInterval time.Duration // objects 去重扫描间隔，<=0 表示关闭
 }
 
@@ -90,6 +91,7 @@ func Load() (*Config, error) {
 			ReposBase:     getEnv("OSTREE_REPOS_BASE", "/var/lib/linglong-hub/repos"),
 			CollectionID:  getEnv("OSTREE_COLLECTION_ID", "org.deepin.linglong.hub"),
 			SignKeyPath:   getEnv("OSTREE_SIGN_KEY_PATH", "./data/secret/ed25519"),
+			SignEnabled:   getEnvBool("OSTREE_SIGN_ENABLED", true),
 			DedupInterval: getEnvDuration("DEDUP_SCAN_INTERVAL", 10*time.Minute),
 		},
 		Upload: UploadConfig{
@@ -127,6 +129,14 @@ func getEnv(key, defaultVal string) string {
 }
 
 // getEnvInt 获取整数环境变量
+func getEnvBool(key string, defaultValue bool) bool {
+	value := os.Getenv(key)
+	if value == "" {
+		return defaultValue
+	}
+	return value == "true" || value == "1"
+}
+
 func getEnvInt(key string, defaultVal int) int {
 	if val := os.Getenv(key); val != "" {
 		var intVal int

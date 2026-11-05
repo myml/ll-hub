@@ -42,10 +42,15 @@ func New(cfg *config.Config) *Server {
 		log.Fatalf("Failed to initialize database: %v", err)
 	}
 
-	// 初始化签名管理器
-	signManager := sign.NewManager(cfg.OSTree.SignKeyPath)
-	if err := signManager.InitOrLoad(); err != nil {
-		log.Fatalf("Failed to initialize sign manager: %v", err)
+	// 初始化签名管理器（ostree 需要编译 ed25519 支持才能签名，可通过环境变量关闭）
+	var signManager *sign.Manager
+	if cfg.OSTree.SignEnabled {
+		signManager = sign.NewManager(cfg.OSTree.SignKeyPath)
+		if err := signManager.InitOrLoad(); err != nil {
+			log.Fatalf("Failed to initialize sign manager: %v", err)
+		}
+	} else {
+		log.Println("OSTree 签名已禁用（OSTREE_SIGN_ENABLED=false）")
 	}
 
 	// 初始化 OSTree 管理器（每个用户一个仓库，不再有全局父仓库）

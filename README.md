@@ -17,7 +17,8 @@ ll-builder repo add $github_username https://hub-test.linyaps.org.cn
 
 export LINGLONG_USERNAME=$github_username
 export LINGLONG_PASSWORD=$token
-ll-builder push --repo $github_username
+# ll-builder 1.14+ 使用 --repo-name/--repo-url
+ll-builder push --repo-name $github_username --repo-url https://hub-test.linyaps.org.cn
 ```
 
 ## 用户使用ll-cli安装应用
