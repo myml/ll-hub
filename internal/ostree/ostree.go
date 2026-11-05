@@ -2,32 +2,36 @@ package ostree
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
+	"sync"
 
 	"github.com/wrj97/linglong-hub/internal/sign"
 )
 
-// Manager OSTree 管理器
+// Manager OSTree 仓库管理器
+//
+// 每个用户一个独立仓库，上传时直接把内容 commit 到用户自己的仓库，
+// 不再维护全局父仓库、也不再使用 pull-local 复制对象。
+// 不同用户仓库之间的重复内容由 DedupObjects 定时扫描 objects 目录、
+// 用硬链接合并成同一份磁盘数据（见 dedup.go）。
 type Manager struct {
-	GlobalRepo   string
 	ReposBase    string
 	CollectionID string
 	signManager  *sign.Manager
+
+	// maintenanceMu 串行化去重扫描和 prune，避免两者同时改写 objects 目录
+	maintenanceMu sync.Mutex
 }
 
 // NewManager 创建 OSTree 管理器
-func NewManager(globalRepo, reposBase, collectionID string, signManager *sign.Manager) *Manager {
+func NewManager(reposBase, collectionID string, signManager *sign.Manager) *Manager {
 	// 转换为绝对路径，避免在不同目录下执行命令时路径错误
-	absGlobalRepo, _ := filepath.Abs(globalRepo)
 	absReposBase, _ := filepath.Abs(reposBase)
 
 	return &Manager{
-		GlobalRepo:   absGlobalRepo,
 		ReposBase:    absReposBase,
 		CollectionID: collectionID,
 		signManager:  signManager,
@@ -42,51 +46,20 @@ func (m *Manager) runOstree(repoPath string, args ...string) (string, error) {
 	return string(output), err
 }
 
-// Commit 提交到 Global OSTree 仓库
-// 接收一个 tar 包 Reader，解压并提交到 OSTree
-func (m *Manager) Commit(tarFile io.Reader, username, channel, appID, version, arch, module string) (string, error) {
-	ref := m.BuildGlobalRef(username, channel, appID, version, arch, module)
-
-	// 创建临时目录用于解压
-	tempDir := fmt.Sprintf("/tmp/ostree-temp-%d", time.Now().UnixNano())
-
-	// 1. 先将 tar 包写到临时文件
-	tempTarFile := fmt.Sprintf("/tmp/upload-%d.tar.xz", time.Now().UnixNano())
-	tempTar, err := os.Create(tempTarFile)
-	if err != nil {
-		return "", fmt.Errorf("创建临时文件失败: %w", err)
-	}
-	defer os.Remove(tempTarFile)
-	defer tempTar.Close()
-
-	if _, err := io.Copy(tempTar, tarFile); err != nil {
-		return "", fmt.Errorf("写入临时文件失败: %w", err)
-	}
-	tempTar.Close()
-
-	// 2. 创建临时目录供 ostree commit 使用
-	if err := os.MkdirAll(tempDir, 0755); err != nil {
-		return "", fmt.Errorf("创建临时目录失败: %w", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	// 3. 解压 tar 包到临时目录
-	cmd := exec.Command("tar", "-xf", tempTarFile, "-C", tempDir)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("解压 tar 包失败: %w, 输出: %s", err, string(output))
+// CommitDir 把解压好的目录直接提交到用户仓库
+// 返回该 ref 对应的 commit id
+func (m *Manager) CommitDir(dir, username, channel, appID, version, arch, module string) (string, error) {
+	if err := m.EnsureUserRepo(username); err != nil {
+		return "", err
 	}
 
-	// 4. 验证 info.json 是否存在
-	infoFile := fmt.Sprintf("%s/info.json", tempDir)
-	if _, err := os.Stat(infoFile); os.IsNotExist(err) {
-		return "", fmt.Errorf("info.json 文件不存在")
-	}
+	repoPath := m.UserRepoPath(username)
+	ref := m.BuildRef(channel, appID, version, arch, module)
 
-	// 5. 执行 ostree commit（在仓库目录下执行）
 	args := []string{
 		"commit",
 		"--branch=" + ref,
-		"--tree=dir=" + tempDir,
+		"--tree=dir=" + dir,
 		"--generate-sizes",
 		"--no-bindings",
 		fmt.Sprintf("--subject=Upload %s by %s", version, username),
@@ -98,83 +71,58 @@ func (m *Manager) Commit(tarFile io.Reader, username, channel, appID, version, a
 		args = append(args, "--sign-type=ed25519")
 	}
 
-	output, err := m.runOstree(m.GlobalRepo, args...)
+	output, err := m.runOstree(repoPath, args...)
 	if err != nil {
 		return "", fmt.Errorf("OSTree commit 失败: %w, 输出: %s", err, output)
 	}
 
-	// 6. 获取 commit 的 checksum
-	output, err = m.runOstree(m.GlobalRepo, "rev-parse", ref)
+	// 获取 commit 的 checksum
+	output, err = m.runOstree(repoPath, "rev-parse", ref)
 	if err != nil {
 		return "", fmt.Errorf("获取 commit checksum 失败: %w, 输出: %s", err, output)
 	}
-	commitID := strings.TrimSpace(output)
 
-	return commitID, nil
+	return strings.TrimSpace(output), nil
 }
 
-// PullLocal 从 Global OSTree 复制到 Dev OSTree (使用硬链接)
-func (m *Manager) PullLocal(username, commitID string) error {
-	devRepo := m.buildDevRepoPath(username)
-
-	// 确保 Dev 仓库存在
-	if err := m.EnsureDevRepo(username); err != nil {
-		return fmt.Errorf("确保 Dev 仓库存在失败: %w", err)
+// DeleteRef 删除用户仓库中的引用并刷新 summary
+func (m *Manager) DeleteRef(username, ref string) error {
+	if ref == "" {
+		return nil
 	}
 
-	// 执行 ostree pull-local（在目标仓库目录下执行）
-	args := []string{
-		"pull-local",
-		"--disable-verify-bindings",
-		m.GlobalRepo,
-		commitID,
-	}
+	repoPath := m.UserRepoPath(username)
 
-	output, err := m.runOstree(devRepo, args...)
+	output, err := m.runOstree(repoPath, "refs", "--delete", ref)
 	if err != nil {
-		return fmt.Errorf("OSTree pull-local 失败: %w, 输出: %s", err, output)
+		// ref 不存在时视为已删除，保证删除接口幂等
+		if strings.Contains(output, "not found") || strings.Contains(output, "No such ref") {
+			return nil
+		}
+		return fmt.Errorf("删除引用 %s 失败: %w, 输出: %s", ref, err, output)
 	}
 
-	return nil
+	return m.updateSummary(repoPath)
 }
 
-// PullLocalWithRef 使用 commitID 从 Global OSTree 复制到 Dev OSTree，并创建指定的 ref
-func (m *Manager) PullLocalWithRef(username, commitID, devRef string) error {
-	devRepo := m.buildDevRepoPath(username)
+// Prune 清理用户仓库中不再被引用的对象
+//
+// 对象可能与其他用户仓库共享硬链接，这里只会删掉本仓库的目录项，
+// 其他仓库仍然保留数据，因此可以安全执行。
+func (m *Manager) Prune(username string) error {
+	m.maintenanceMu.Lock()
+	defer m.maintenanceMu.Unlock()
 
-	// 确保 Dev 仓库存在
-	if err := m.EnsureDevRepo(username); err != nil {
-		return fmt.Errorf("确保 Dev 仓库存在失败: %w", err)
-	}
-
-	// 使用 commitID pull 数据（不创建 ref）
+	repoPath := m.UserRepoPath(username)
 	args := []string{
-		"pull-local",
-		"--disable-verify-bindings",
-		m.GlobalRepo,
-		commitID,
+		"prune",
+		"--refs-only",
+		"--depth=0",
 	}
 
-	output, err := m.runOstree(devRepo, args...)
+	output, err := m.runOstree(repoPath, args...)
 	if err != nil {
-		return fmt.Errorf("OSTree pull-local 失败: %w, 输出: %s", err, output)
-	}
-
-	// 创建 devRef 指向该 commit
-	args = []string{
-		"refs",
-		"--create=" + devRef,
-		commitID,
-	}
-
-	output, err = m.runOstree(devRepo, args...)
-	if err != nil {
-		return fmt.Errorf("OSTree refs --create 失败: %w, 输出: %s", err, output)
-	}
-
-	// 刷新 summary
-	if err := m.updateSummary(devRepo); err != nil {
-		return fmt.Errorf("刷新 summary 失败: %w", err)
+		return fmt.Errorf("OSTree prune 失败: %w, 输出: %s", err, output)
 	}
 
 	return nil
@@ -197,61 +145,6 @@ func (m *Manager) updateSummary(repoPath string) error {
 	if err != nil {
 		return fmt.Errorf("OSTree summary -u 失败: %w, 输出: %s", err, output)
 	}
-	return nil
-}
-
-// Delete 从仓库删除引用
-// 先从 Dev 删除，再从 Global 删除
-func (m *Manager) Delete(username, refGlobal, refDev string) error {
-	// 先从 Global 仓库删除
-	if refGlobal != "" {
-		args := []string{
-			"refs",
-			"--delete",
-			refGlobal,
-		}
-		output, err := m.runOstree(m.GlobalRepo, args...)
-		if err != nil {
-			// 删除失败记录日志但不中断
-			fmt.Printf("从 Global 删除引用失败: %s, 输出: %s\n", err, output)
-		}
-	}
-
-	// 从 Dev 仓库删除
-	if refDev != "" && username != "" {
-		devRepo := m.buildDevRepoPath(username)
-		args := []string{
-			"refs",
-			"--delete",
-			refDev,
-		}
-		output, err := m.runOstree(devRepo, args...)
-		if err != nil {
-			return fmt.Errorf("从 Dev 删除引用失败: %w, 输出: %s", err, output)
-		}
-
-		// 刷新 summary
-		if err := m.updateSummary(devRepo); err != nil {
-			return fmt.Errorf("刷新 summary 失败: %w", err)
-		}
-	}
-
-	return nil
-}
-
-// Prune 清理孤立对象
-func (m *Manager) Prune() error {
-	args := []string{
-		"prune",
-		"--refs-only",
-		"--depth=0",
-	}
-
-	output, err := m.runOstree(m.GlobalRepo, args...)
-	if err != nil {
-		return fmt.Errorf("OSTree prune 失败: %w, 输出: %s", err, output)
-	}
-
 	return nil
 }
 
@@ -278,56 +171,44 @@ func (m *Manager) InitRepo(repoPath string) error {
 	return nil
 }
 
-// EnsureDevRepo 确保用户 Dev 仓库存在
-func (m *Manager) EnsureDevRepo(username string) error {
-	devRepo := m.buildDevRepoPath(username)
+// EnsureUserRepo 确保用户仓库存在
+func (m *Manager) EnsureUserRepo(username string) error {
+	repoPath := m.UserRepoPath(username)
 
 	// 检查仓库目录是否存在
-	if _, err := os.Stat(devRepo); os.IsNotExist(err) {
+	if _, err := os.Stat(repoPath); os.IsNotExist(err) {
 		// 仓库不存在，初始化
-		return m.InitRepo(devRepo)
+		return m.InitRepo(repoPath)
 	}
 
 	// 检查是否是有效的 OSTree 仓库
-	_, err := m.runOstree(devRepo, "refs", "--list")
+	_, err := m.runOstree(repoPath, "refs", "--list")
 	if err != nil {
 		// 不是有效的仓库，重新初始化
-		if err := os.RemoveAll(devRepo); err != nil {
+		if err := os.RemoveAll(repoPath); err != nil {
 			return fmt.Errorf("删除无效仓库失败: %w", err)
 		}
-		return m.InitRepo(devRepo)
+		return m.InitRepo(repoPath)
 	}
 
 	return nil
 }
 
-// BuildGlobalRef 构建 Global OSTree 引用
-func (m *Manager) BuildGlobalRef(username, channel, appID, version, arch, module string) string {
-	return fmt.Sprintf("%s/%s/%s/%s/%s/%s", username, channel, appID, version, arch, module)
-}
-
-// BuildDevRef 构建 Dev OSTree 引用
-func (m *Manager) BuildDevRef(channel, appID, version, arch, module string) string {
+// BuildRef 构建用户仓库中的引用：channel/appID/version/arch/module
+func (m *Manager) BuildRef(channel, appID, version, arch, module string) string {
 	return fmt.Sprintf("%s/%s/%s/%s/%s", channel, appID, version, arch, module)
 }
 
-// buildDevRepoPath 构建 Dev OSTree 仓库路径
-func (m *Manager) buildDevRepoPath(username string) string {
-	return fmt.Sprintf("%s/%s", m.ReposBase, username)
-}
-
-// GetRepoPath 获取仓库路径
-func (m *Manager) GetRepoPath(repoType string, username string) string {
-	if repoType == "global" {
-		return m.GlobalRepo
-	}
-	return m.buildDevRepoPath(username)
+// UserRepoPath 用户仓库路径
+func (m *Manager) UserRepoPath(username string) string {
+	return filepath.Join(m.ReposBase, username)
 }
 
 // GetSize 获取引用对应的数据大小
-func (m *Manager) GetSize(ref string) (string, error) {
-	if _, err := os.Stat(m.GlobalRepo); os.IsNotExist(err) {
-		return "0 B", fmt.Errorf("仓库不存在: %s", m.GlobalRepo)
+func (m *Manager) GetSize(username, ref string) (string, error) {
+	repoPath := m.UserRepoPath(username)
+	if _, err := os.Stat(repoPath); os.IsNotExist(err) {
+		return "0 B", fmt.Errorf("仓库不存在: %s", repoPath)
 	}
 
 	args := []string{
@@ -337,7 +218,7 @@ func (m *Manager) GetSize(ref string) (string, error) {
 		ref,
 	}
 
-	output, err := m.runOstree(m.GlobalRepo, args...)
+	output, err := m.runOstree(repoPath, args...)
 	if err != nil {
 		return "0 B", fmt.Errorf("OSTree ls 失败: %w, 输出: %s", err, output)
 	}
@@ -377,31 +258,27 @@ func formatSize(bytes int64) string {
 	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
-// Health 检查 OSTree 仓库健康状态
+// Health 检查仓库根目录健康状态
 func (m *Manager) Health() (bool, error) {
-	// 检查 Global 仓库
-	if _, err := os.Stat(m.GlobalRepo); os.IsNotExist(err) {
-		return false, fmt.Errorf("Global 仓库不存在: %s", m.GlobalRepo)
+	info, err := os.Stat(m.ReposBase)
+	if os.IsNotExist(err) {
+		return false, fmt.Errorf("仓库目录不存在: %s", m.ReposBase)
 	}
-
-	// 检查 Global 仓库是否有效
-	output, err := m.runOstree(m.GlobalRepo, "refs", "--list")
 	if err != nil {
-		return false, fmt.Errorf("Global 仓库检查失败: %w, 输出: %s", err, output)
+		return false, fmt.Errorf("仓库目录不可访问: %w", err)
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("仓库路径不是目录: %s", m.ReposBase)
 	}
 
 	return true, nil
 }
 
-// ListRefs 列出仓库中的所有引用
-func (m *Manager) ListRefs(repoType string, username string) ([]string, error) {
-	var repoPath string
-	if repoType == "global" {
-		repoPath = m.GlobalRepo
-	} else if repoType == "dev" && username != "" {
-		repoPath = m.buildDevRepoPath(username)
-	} else {
-		return nil, fmt.Errorf("无效的仓库类型或 username")
+// ListRefs 列出用户仓库中的所有引用
+func (m *Manager) ListRefs(username string) ([]string, error) {
+	repoPath := m.UserRepoPath(username)
+	if _, err := os.Stat(repoPath); os.IsNotExist(err) {
+		return []string{}, nil
 	}
 
 	output, err := m.runOstree(repoPath, "refs", "--list")
@@ -417,11 +294,45 @@ func (m *Manager) ListRefs(repoType string, username string) ([]string, error) {
 	return refs, nil
 }
 
+// ResolveRef 返回引用当前指向的 commit id
+func (m *Manager) ResolveRef(username, ref string) (string, error) {
+	output, err := m.runOstree(m.UserRepoPath(username), "rev-parse", ref)
+	if err != nil {
+		return "", fmt.Errorf("解析引用 %s 失败: %w, 输出: %s", ref, err, output)
+	}
+	return strings.TrimSpace(output), nil
+}
+
 // Show 显示引用的详细信息
-func (m *Manager) Show(ref string) (string, error) {
-	output, err := m.runOstree(m.GlobalRepo, "show", ref)
+func (m *Manager) Show(username, ref string) (string, error) {
+	repoPath := m.UserRepoPath(username)
+	output, err := m.runOstree(repoPath, "show", ref)
 	if err != nil {
 		return "", fmt.Errorf("OSTree show 失败: %w, 输出: %s", err, output)
 	}
 	return output, nil
+}
+
+// ListUserRepos 列出所有用户仓库目录名
+func (m *Manager) ListUserRepos() ([]string, error) {
+	entries, err := os.ReadDir(m.ReposBase)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("读取仓库目录失败: %w", err)
+	}
+
+	users := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		// 只保留有效的 OSTree 仓库
+		if _, err := os.Stat(filepath.Join(m.ReposBase, entry.Name(), "objects")); err != nil {
+			continue
+		}
+		users = append(users, entry.Name())
+	}
+	return users, nil
 }

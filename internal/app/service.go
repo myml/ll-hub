@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"os"
 	"os/exec"
@@ -129,60 +130,19 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 	// 计算解压后的大小
 	extractedSize := m.calculateDirSize(tempDir)
 
-	// 确保 Global 仓库存在
-	if err := m.ostreeManager.InitRepo(m.ostreeManager.GlobalRepo); err != nil {
-		// 忽略如果仓库已存在的错误
-		if !strings.Contains(err.Error(), "already exists") && !strings.Contains(err.Error(), "not empty") {
-			return nil, nil, fmt.Errorf("failed to ensure global repo: %w", err)
-		}
-	}
-
-	// 确保用户 Dev 仓库存在
-	if err := m.ostreeManager.EnsureDevRepo(username); err != nil {
-		return nil, nil, fmt.Errorf("failed to ensure dev repo: %w", err)
-	}
-
-	// 重新打开临时文件用于传递给 OSTree commit
-	tarFile, err := os.Open(tempTarFile)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to open tar file: %w", err)
-	}
-	defer tarFile.Close()
-
-	// 提交到 Global OSTree
-	commitID, err := m.ostreeManager.Commit(
-		tarFile,
-		username,
-		appInfo.Channel,
-		appInfo.ID,
-		appInfo.Version,
-		appInfo.Arch[0], // 使用第一个架构
-		appInfo.Module,
-	)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to commit to OSTree: %w", err)
-	}
-
-	// 构建 Dev 引用并 Pull-local 到 Dev OSTree
-	refDev := m.ostreeManager.BuildDevRef(
-		appInfo.Channel,
-		appInfo.ID,
-		appInfo.Version,
-		appInfo.Arch[0],
-		appInfo.Module,
-	)
-
-	// Pull-local 到 Dev OSTree（使用 commitID，然后创建 devRef）
-	if err := m.ostreeManager.PullLocalWithRef(username, commitID, refDev); err != nil {
-		return nil, nil, fmt.Errorf("failed to pull-local: %w", err)
+	// 确保用户仓库存在（上传直接提交到用户仓库，不再经过全局父仓库）
+	if err := m.ostreeManager.EnsureUserRepo(username); err != nil {
+		return nil, nil, fmt.Errorf("failed to ensure user repo: %w", err)
 	}
 
 	// 查找或创建应用记录
+	createdApp := false
 	var app model.Application
 	err = database.DB.Where("user_id = ? AND id_str = ?", userID, appInfo.ID).First(&app).Error
 
 	if err != nil {
 		// 应用不存在，创建新应用
+		createdApp = true
 		app = model.Application{
 			UserID:      userID,
 			Name:        appInfo.Name,
@@ -215,6 +175,31 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 		return nil, nil, fmt.Errorf("version %s/%s/%s already exists", appInfo.Channel, appInfo.Arch[0], appInfo.Version)
 	}
 
+	// 版本不存在，把解压后的内容直接提交到用户仓库
+	ref := m.ostreeManager.BuildRef(
+		appInfo.Channel,
+		appInfo.ID,
+		appInfo.Version,
+		appInfo.Arch[0], // 使用第一个架构
+		appInfo.Module,
+	)
+	commitID, err := m.ostreeManager.CommitDir(
+		tempDir,
+		username,
+		appInfo.Channel,
+		appInfo.ID,
+		appInfo.Version,
+		appInfo.Arch[0],
+		appInfo.Module,
+	)
+	if err != nil {
+		// 新创建的应用还没有成功上传的版本，清理掉这条空记录
+		if createdApp {
+			database.DB.Delete(&app)
+		}
+		return nil, nil, fmt.Errorf("failed to commit to OSTree: %w", err)
+	}
+
 	// 创建版本记录
 	version := model.AppVersion{
 		AppID:    app.ID,
@@ -227,6 +212,16 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 	}
 
 	if err := database.DB.Create(&version).Error; err != nil {
+		// 补偿：删除刚创建的 ref，避免仓库里留下无法追溯的提交。
+		// 并发上传同版本时 ref 可能已被其他请求改写，只有仍指向本次 commit 才删除。
+		if current, resolveErr := m.ostreeManager.ResolveRef(username, ref); resolveErr == nil && current == commitID {
+			if delErr := m.ostreeManager.DeleteRef(username, ref); delErr != nil {
+				log.Printf("failed to rollback ref %s: %v", ref, delErr)
+			}
+		}
+		if createdApp {
+			database.DB.Delete(&app)
+		}
 		return nil, nil, fmt.Errorf("failed to create version: %w", err)
 	}
 
@@ -258,25 +253,24 @@ func (m *Manager) DeleteVersion(userID int64, appID, versionID int64) error {
 		return fmt.Errorf("user not found: %w", err)
 	}
 
-	// 动态构建 ref
-	refGlobal := m.ostreeManager.BuildGlobalRef(
-		user.Username, version.Channel, app.IDStr,
-		version.Version, version.Arch, version.Module,
-	)
-	refDev := m.ostreeManager.BuildDevRef(
+	// 动态构建用户仓库中的 ref
+	ref := m.ostreeManager.BuildRef(
 		version.Channel, app.IDStr,
 		version.Version, version.Arch, version.Module,
 	)
 
-	// 从 OSTree 删除（先 Global，后 Dev）
-	if err := m.ostreeManager.Delete(user.Username, refGlobal, refDev); err != nil {
+	// 从用户仓库删除引用
+	if err := m.ostreeManager.DeleteRef(user.Username, ref); err != nil {
 		return fmt.Errorf("failed to delete from OSTree: %w", err)
 	}
 
-	// 软删除数据库记录
+	// 删除数据库记录
 	if err := database.DB.Delete(&version).Error; err != nil {
 		return fmt.Errorf("failed to delete version from database: %w", err)
 	}
+
+	// 异步清理不再被引用的对象（与其他用户仓库共享的硬链接不受影响）
+	m.pruneAsync(user.Username)
 
 	return nil
 }
@@ -302,33 +296,41 @@ func (m *Manager) DeleteApp(userID int64, appID int64) error {
 		return fmt.Errorf("failed to query versions: %w", err)
 	}
 
-	// 删除所有版本的 OSTree 引用
+	// 删除所有版本在用户仓库中的引用
 	for _, version := range versions {
-		refGlobal := m.ostreeManager.BuildGlobalRef(
-			user.Username, version.Channel, app.IDStr,
-			version.Version, version.Arch, version.Module,
-		)
-		refDev := m.ostreeManager.BuildDevRef(
+		ref := m.ostreeManager.BuildRef(
 			version.Channel, app.IDStr,
 			version.Version, version.Arch, version.Module,
 		)
-		if err := m.ostreeManager.Delete(user.Username, refGlobal, refDev); err != nil {
+		if err := m.ostreeManager.DeleteRef(user.Username, ref); err != nil {
 			// 记录错误但继续删除其他版本
-			fmt.Printf("Failed to delete OSTree refs for version %d: %v\n", version.ID, err)
+			log.Printf("failed to delete OSTree ref %s for version %d: %v", ref, version.ID, err)
 		}
 	}
 
-	// 软删除所有版本
+	// 删除所有版本的数据库记录
 	if err := database.DB.Where("app_id = ?", appID).Delete(&model.AppVersion{}).Error; err != nil {
 		return fmt.Errorf("failed to delete versions: %w", err)
 	}
 
-	// 软删除应用
+	// 删除应用记录
 	if err := database.DB.Delete(&app).Error; err != nil {
 		return fmt.Errorf("failed to delete application: %w", err)
 	}
 
+	// 异步清理不再被引用的对象（与其他用户仓库共享的硬链接不受影响）
+	m.pruneAsync(user.Username)
+
 	return nil
+}
+
+// pruneAsync 异步清理用户仓库中不再被引用的对象
+func (m *Manager) pruneAsync(username string) {
+	go func() {
+		if err := m.ostreeManager.Prune(username); err != nil {
+			log.Printf("prune user repo %s failed: %v", username, err)
+		}
+	}()
 }
 
 // extractTarXZ 解压 tar.xz 文件

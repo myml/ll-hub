@@ -55,11 +55,11 @@ func (Application) TableName() string {
 // AppVersion 应用版本表
 type AppVersion struct {
 	ID         int64      `gorm:"primaryKey;autoIncrement" json:"id"`
-	AppID      int64      `gorm:"not null;index" json:"app_id"`
-	Version    string     `gorm:"type:varchar(64);not null;index" json:"version"`
-	Channel    string     `gorm:"type:varchar(32);not null;index" json:"channel"`
-	Arch       string     `gorm:"type:varchar(32);not null" json:"arch"`
-	Module     string     `gorm:"type:varchar(32);not null" json:"module"`
+	AppID      int64      `gorm:"not null;index;uniqueIndex:uk_app_version" json:"app_id"`
+	Version    string     `gorm:"type:varchar(64);not null;index;uniqueIndex:uk_app_version" json:"version"`
+	Channel    string     `gorm:"type:varchar(32);not null;index;uniqueIndex:uk_app_version" json:"channel"`
+	Arch       string     `gorm:"type:varchar(32);not null;uniqueIndex:uk_app_version" json:"arch"`
+	Module     string     `gorm:"type:varchar(32);not null;uniqueIndex:uk_app_version" json:"module"`
 	CommitID   string     `gorm:"type:varchar(64);not null;index" json:"commit_id"`
 	Size       int64      `gorm:"not null" json:"size"`
 	CreatedAt  time.Time  `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`

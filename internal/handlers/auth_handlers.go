@@ -145,8 +145,8 @@ func (h *Handlers) RepoHandler(c *gin.Context) {
 		return
 	}
 
-	// 获取用户的 Dev 仓库引用列表
-	refs, err := h.ostreeManager.ListRefs("dev", username)
+	// 获取用户仓库的引用列表
+	refs, err := h.ostreeManager.ListRefs(username)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": "failed to list refs: " + err.Error(),

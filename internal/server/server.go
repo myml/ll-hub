@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
@@ -22,6 +23,8 @@ type Server struct {
 	h      *handlers.Handlers
 	ostree *ostree.Manager
 	sign   *sign.Manager
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // New 创建新的服务器实例
@@ -45,19 +48,22 @@ func New(cfg *config.Config) *Server {
 		log.Fatalf("Failed to initialize sign manager: %v", err)
 	}
 
-	// 初始化 OSTree 管理器
-	ostreeManager := ostree.NewManager(cfg.OSTree.GlobalRepo, cfg.OSTree.ReposBase, cfg.OSTree.CollectionID, signManager)
+	// 初始化 OSTree 管理器（每个用户一个仓库，不再有全局父仓库）
+	ostreeManager := ostree.NewManager(cfg.OSTree.ReposBase, cfg.OSTree.CollectionID, signManager)
 
 	// 初始化 handlers
 	h := handlers.New(ostreeManager, signManager, cfg.Upload.TempDir, cfg.Upload.MaxSize)
 
 	// 创建服务器实例
+	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
 		cfg:    cfg,
 		r:      r,
 		h:      h,
 		ostree: ostreeManager,
 		sign:   signManager,
+		ctx:    ctx,
+		cancel: cancel,
 	}
 
 	// 设置路由
@@ -167,6 +173,10 @@ func (s *Server) setupRoutes() {
 // Run 运行服务器
 func (s *Server) Run() error {
 	log.Printf("Starting server on %s:%d", s.cfg.Server.Host, s.cfg.Server.Port)
+
+	// 启动 objects 目录定时去重扫描（跨用户仓库硬链接合并）
+	s.ostree.StartDedupLoop(s.ctx, s.cfg.OSTree.DedupInterval)
+
 	return s.srv.ListenAndServe()
 }
 
@@ -174,11 +184,16 @@ func (s *Server) Run() error {
 func (s *Server) Shutdown() error {
 	log.Println("Shutting down server...")
 
+	// 停止后台去重扫描
+	if s.cancel != nil {
+		s.cancel()
+	}
+
 	// 关闭数据库连接
 	if err := database.Close(); err != nil {
 		log.Printf("Failed to close database: %v", err)
 	}
 
 	// 关闭 HTTP 服务器
-	return s.srv.Shutdown(nil)
+	return s.srv.Shutdown(context.Background())
 }

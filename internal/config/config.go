@@ -50,10 +50,10 @@ type GitHubConfig struct {
 
 // OSTreeConfig OSTree 配置
 type OSTreeConfig struct {
-	GlobalRepo   string
-	ReposBase    string
-	CollectionID string
-	SignKeyPath  string // ed25519 签名密钥文件路径
+	ReposBase     string
+	CollectionID  string
+	SignKeyPath   string        // ed25519 签名密钥文件路径
+	DedupInterval time.Duration // objects 去重扫描间隔，<=0 表示关闭
 }
 
 // UploadConfig 上传配置
@@ -87,10 +87,10 @@ func Load() (*Config, error) {
 			RedirectURI:  getEnv("GITHUB_REDIRECT_URI", "http://localhost:8080/auth/github/callback"),
 		},
 		OSTree: OSTreeConfig{
-			GlobalRepo:   getEnv("OSTREE_GLOBAL_REPO", "/var/lib/linglong-hub/global"),
-			ReposBase:    getEnv("OSTREE_REPOS_BASE", "/var/lib/linglong-hub/repos"),
-			CollectionID: getEnv("OSTREE_COLLECTION_ID", "org.deepin.linglong.hub"),
-			SignKeyPath:  getEnv("OSTREE_SIGN_KEY_PATH", "./data/secret/ed25519"),
+			ReposBase:     getEnv("OSTREE_REPOS_BASE", "/var/lib/linglong-hub/repos"),
+			CollectionID:  getEnv("OSTREE_COLLECTION_ID", "org.deepin.linglong.hub"),
+			SignKeyPath:   getEnv("OSTREE_SIGN_KEY_PATH", "./data/secret/ed25519"),
+			DedupInterval: getEnvDuration("DEDUP_SCAN_INTERVAL", 10*time.Minute),
 		},
 		Upload: UploadConfig{
 			MaxSize:      getEnvInt64("MAX_UPLOAD_SIZE", 2*1024*1024*1024), // 2GB

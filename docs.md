@@ -10,7 +10,9 @@
 
 ## 仓库
 
-系统会为每个注册的用户创建一个ostree archive mode仓库作为dev ostree仓库，通过/repos/username路由可以访问，为了能共享存储，所有应该都会存放在global ostree仓库，然后再使用pull-local复制到dev ostree（会自动使用硬链接）。为了避免冲突，global ostree的ref会比dev ostree添加用户名作为前缀。
+系统会为每个注册的用户创建一个 OSTree archive mode 仓库，通过 /repos/username 路由可以访问。上传时直接把内容 commit 到用户自己的仓库，不再维护全局父仓库，也不使用 pull-local 复制对象。
+
+为了节省磁盘，后台任务会定时（默认每 10 分钟）扫描所有用户仓库的 objects 目录。OSTree 对象以内容哈希命名且不可变，因此不同仓库中的同名对象内容必然相同，扫描任务会把它们合并成硬链接，让多个仓库共享同一份磁盘数据。删除版本时只会删掉本仓库的引用和对象目录项，其他仓库共享的数据仍然保留。
 
 ## 上传
 
@@ -33,15 +35,13 @@
   "channel": "main"
 }
 
-首先将tar包推送到global ostree仓库，ref 使用开发者用户名加info.json中的信息生成，格式为username/channel/id/version/arch[0]/module，获取到commit id。
-
-然后再使用pull-local从global ostree仓库复制commit到开发者个人仓库，这时应该去掉用户名前缀，ref为channel/id/version/arch[0]/module。
+解压后直接 commit 到开发者自己的仓库，ref 使用 info.json 中的信息生成，格式为channel/id/version/arch[0]/module，获取到 commit id。同版本重复上传会在 commit 之前被拒绝。
 
 info.json的信息会被存放到apps表，并且会自动生成一个id，同时保存commit id。
 
 ## 删除
 
-删除会同时从global ostree仓库和dev ostree仓库删除对应的ref，然后再使用gorm的软删除操作（不要硬删除）
+删除会从用户仓库删除对应的ref并刷新summary，然后删除数据库记录，并异步 prune 本仓库中不再被引用的对象。
 
 ## token管理
 

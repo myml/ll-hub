@@ -83,24 +83,24 @@ Linglong Hub 是一个类似于 Docker Hub 的玲珑应用分发平台，允许�
 │  │  └─────────────┘  └─────────────┘  └─────────────┘       │   │
 │  │  ┌─────────────────────────────────────────────────────┐  │   │
 │  │  │               OSTree 操作模块                        │  │   │
-│  │  │             - 仓库管理                               │  │   │
+│  │  │             - 用户仓库管理                           │  │   │
 │  │  │             - 提交管理                               │  │   │
-│  │  │             - 硬链接复制                             │  │   │
+│  │  │             - 对象去重（定时扫描 + 硬链接）           │  │   │
 │  │  └─────────────────────────────────────────────────────┘  │   │
 │  └────────────────────────────┬───────────────────────────────┘   │
 └───────────────────────────────┼───────────────────────────────────┘
                                 │
 ┌───────────────────────────────┼───────────────────────────────────┐
 │              数据持久层         │                                   │
-│  ┌──────────────┐  ┌──────────────┐  ┌───────────────────────┐   │
-│  │  PostgreSQL  │  │ Global OSTree│  │  Dev OSTree 仓库群    │   │
-│  │   数据库      │  │   仓库       │  │                       │   │
-│  │              │  │              │  │  /repos/username1     │   │
-│  │ - 用户表      │  │ - 共享存储   │  │  /repos/username2     │   │
-│  │ - 应用表      │  │ - 全局引用   │  │  /repos/username3     │   │
-│  │ - 版本表      │  │              │  │  ...                  │   │
-│  │ - Token 表    │  │              │  │                       │   │
-│  └──────────────┘  └──────────────┘  └───────────────────────┘   │
+│  ┌──────────────┐  ┌───────────────────────────────────────────┐   │
+│  │  PostgreSQL  │  │            用户 OSTree 仓库群              │   │
+│  │   数据库      │  │   /repos/username1  /repos/username2 ...   │   │
+│  │              │  │                                           │   │
+│  │ - 用户表      │  │ - 每个用户独立 refs/summary                │   │
+│  │ - 应用表      │  │ - objects 按内容哈希，跨仓库用硬链接共享   │   │
+│  │ - 版本表      │  │ - 后台任务定时扫描合并重复对象             │   │
+│  │ - Token 表    │  │                                           │   │
+│  └──────────────┘  └───────────────────────────────────────────┘   │
 └───────────────────────────────────────────────────────────────────┘
 
 ┌───────────────────────────────────────────────────────────────────┐
@@ -237,14 +237,13 @@ Linglong Hub 是一个类似于 Docker Hub 的玲珑应用分发平台，允许�
  │                       │                          │                      │
  │                       │                          │  5.解析元数据        │
  │                       │                          │                      │
- │                       │                          │  6.推送到全局仓库    │
+ │                       │                          │  6.检查版本是否重复  │
+ │                       │                          │                      │
+ │                       │                          │  7.提交到用户仓库    │
  │                       │                          ├─────────────────────>│
  │                       │                          │                      │
- │                       │                          │  7.获取 Commit ID    │
+ │                       │                          │  8.获取 Commit ID    │
  │                       │                          ├<─────────────────────┤
- │                       │                          │                      │
- │                       │                          │  8.pull-local 复制   │
- │                       │                          ├─────────────────────>│
  │                       │                          │                      │
  │                       │                          │  9.保存应用信息到DB │
  │                       │                          │                      │
@@ -265,13 +264,12 @@ Linglong Hub 是一个类似于 Docker Hub 的玲珑应用分发平台，允许�
  │                       │  2.请求删除              │                      │
  │                       ├────────────────────────>│                      │
  │                       │                          │                      │
- │                       │                          │  3.从 dev 仓库删除   │
+ │                       │                          │  3.从用户仓库删除ref │
  │                       │                          ├─────────────────────>│
  │                       │                          │                      │
- │                       │                          │  4.从 global 仓库删除│
- │                       │                          ├─────────────────────>│
+ │                       │                          │  4.删除数据库记录    │
  │                       │                          │                      │
- │                       │                          │  5.软删除数据库记录  │
+ │                       │                          │  5.异步 prune 对象   │
  │                       │                          │                      │
  │                       │  6.返回删除成功          │                      │
  │                       ├<────────────────────────┤                      │
@@ -307,48 +305,30 @@ Linglong Hub 是一个类似于 Docker Hub 的玲珑应用分发平台，允许�
 ### 4.4 OSTree 操作模块 (OSTree Module)
 
 #### 功能职责
-- 管理 Global OSTree 仓库
-- 管理用户 Dev OSTree 仓库
-- 执行 pull-local 操作（硬链接）
-- 管理引用 (ref)
+- 管理用户 OSTree 仓库
+- 把上传内容直接提交到用户仓库
+- 管理引用 (ref) 与 summary
+- 定时扫描 objects 目录，跨仓库硬链接去重
 
 #### OSTree 仓库结构
 
 ```
-/var/lib/linglong-hub/
-├── global/                    # Global OSTree 仓库
-│   └── .ostree/               # OSTree 仓库目录
-│       ├── repo/              # 仓库元数据
-│       ├── objects/           # 对象存储
-│       └── refs/              # 引用存储
-│           └── heads/
-│               └── username1/
-│               └── username2/
-│               └── ...
-└── repos/                     # 用户 Dev OSTree 仓库目录
-    ├── username1/
-    │   └── .ostree/
-    │       ├── repo/
-    │       ├── objects/
-    │       └── refs/
-    │           └── heads/
-    ├── username2/
-    └── ...
+/var/lib/linglong-hub/repos/
+├── username1/                 # 用户仓库
+│   ├── config                 # 仓库配置（archive-z2）
+│   ├── objects/               # 对象存储（内容哈希命名）
+│   │   └── ab/
+│   │       └── <sha256>.filez
+│   ├── refs/
+│   │   └── heads/
+│   │       └── main/org.deepin.base/23.1.0.3/x86_64/binary
+│   └── summary                # refs 汇总（客户端拉取入口）
+├── username2/
+└── ...
 ```
 
 #### 引用命名规范
 
-##### Global OSTree 引用格式
-```
-username/channel/id/version/arch/module
-```
-
-示例：
-```
-alice/main/org.deepin.base/23.1.0.3/x86_64/binary
-```
-
-##### Dev OSTree 引用格式
 ```
 channel/id/version/arch/module
 ```
@@ -357,6 +337,8 @@ channel/id/version/arch/module
 ```
 main/org.deepin.base/23.1.0.3/x86_64/binary
 ```
+
+每个用户一个仓库，引用不再包含用户名前缀，不同用户的应用 ID 天然不冲突。
 
 ---
 
@@ -376,11 +358,9 @@ main/org.deepin.base/23.1.0.3/x86_64/binary
 │ created_at      │       │ kind            │       │ module          │
 │ updated_at      │       │ base            │       │ commit_id       │
 │ deleted_at      │       │ created_at      │       │ size            │
-└─────────────────┘       │ updated_at      │       │ ref_global      │
-                          │ deleted_at      │       │ ref_dev         │
-                          └─────────────────┘       │ created_at      │
-                                                    │ uploaded_at     │
-                                                    │ deleted_at      │
+└─────────────────┘       │ updated_at      │       │ created_at      │
+                          │ deleted_at      │       │ uploaded_at     │
+                          └─────────────────┘       │ deleted_at      │
                                                     └─────────────────┘
 ┌─────────────────┐
 │   tokens        │
@@ -443,10 +423,8 @@ main/org.deepin.base/23.1.0.3/x86_64/binary
 | channel | VARCHAR(32) | NOT NULL, INDEX | 通道（如 main, stable）|
 | arch | VARCHAR(32) | NOT NULL | 架构（如 x86_64）|
 | module | VARCHAR(32) | NOT NULL | 模块（如 binary）|
-| commit_id | VARCHAR(64) | NOT NULL | OSTree Commit ID |
+| commit_id | VARCHAR(64) | NOT NULL | 用户仓库中的 OSTree Commit ID |
 | size | BIGINT | NOT NULL | 文件大小（字节）|
-| ref_global | VARCHAR(512) | NOT NULL | Global 仓库引用路径 |
-| ref_dev | VARCHAR(512) | NOT NULL | Dev 仓库引用路径 |
 | created_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | 创建时间 |
 | uploaded_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | 上传时间 |
 | deleted_at | TIMESTAMP | NULL, INDEX | 软删除时间 |
@@ -924,7 +902,7 @@ Authorization: Bearer {jwt_token}
 
 ### 6.5 OSTree 仓库访问
 
-#### 6.5.1 访问用户 Dev 仓库
+#### 6.5.1 访问用户仓库
 
 **请求**
 ```
@@ -939,39 +917,18 @@ GET /repos/{username}
 
 ### 7.1 OSTree 仓库架构
 
-OSTree 使用 archive mode 仓库模式，支持存储共享和高效传输。
+每个用户一个独立的 OSTree 仓库（archive-z2 模式）。上传时直接把内容提交到
+用户自己的仓库，不再维护全局父仓库，也不再使用 pull-local 复制对象。
 
-#### 7.1.1 Global OSTree 仓库
+#### 7.1.1 用户仓库
 
 **用途**
-- 存储所有应用的实际文件数据
-- 所有用户的 app 都存储在同一位置
-- 通过硬链接技术实现存储共享
+- 存储该用户上传的应用数据与引用
+- 通过 `/repos/{username}` 路由对外提供 OSTree 仓库内容
 
 **位置**
 ```
-/var/lib/linglong-hub/global/.ostree/
-```
-
-**引用命名**
-```
-username/channel/id/version/arch/module
-```
-
-**优势**
-- 存储空间优化：相同文件只需存储一次
-- 快速传输：pull-local 使用硬链接，几乎零复制
-
-#### 7.1.2 Dev OSTree 仓库
-
-**用途**
-- 为每个用户创建独立的个人仓库
-- 用户通过 `/repos/username` 路由访问
-- 存储用户自己的应用引用
-
-**位置**
-```
-/var/lib/linglong-hub/repos/{username}/.ostree/
+/var/lib/linglong-hub/repos/{username}/
 ```
 
 **引用命名**
@@ -979,92 +936,83 @@ username/channel/id/version/arch/module
 channel/id/version/arch/module
 ```
 
+**隔离性**
+- 不同用户的应用 ID 互不冲突
+- 每个仓库的 refs/summary 只包含自己的应用
+
 ### 7.2 应用上传存储流程
 
 ```
 1. 接收上传的 tar.xz 文件（最大 2G）
-   └── 保存到临时目录：/tmp/uploads/{timestamp}.tar.xz
+   └── 保存到临时目录
 
-2. 解压 tar.xz 文件
-   └── 解压到临时目录：/tmp/uploads/{timestamp}/
-
-3. 提取并验证 info.json
+2. 解压并提取/验证 info.json
    └── 读取元数据，验证格式和必填字段
 
-4. 生成引用路径
-   └── Global Ref: username/channel/id/version/arch/module
-   └── Dev Ref: channel/id/version/arch/module
+3. 检查同版本是否已存在
+   └── 已存在则直接拒绝，此时还没有任何写入
 
-5. 推送到 Global OSTree 仓库
-   └── ostree --repo=/var/lib/linglong-hub/global commit
+4. 提交到用户仓库
+   └── ostree commit --branch=<channel/id/version/arch/module> --tree=dir=<解压目录>
 
-6. 获取 Commit ID
-   └── 记录用于后续引用
+5. 记录 commit id 到数据库
+   └── 失败时补偿删除刚创建的 ref
 
-7. Pull-local 到 Dev OSTree 仓库
-   └── ostree --repo=/dev/repo pull-local /global/repo <commit>
-
-8. 清理临时文件
-   └── 删除上传的 tar.xz 和解压后的内容
+6. 清理临时文件
 ```
 
-### 7.3 引用管理策略
+### 7.3 去重与引用管理
 
 #### 7.3.1 引用冲突处理
 
-在 Global OSTree 中，引用包含用户名前缀，避免不同用户上传相同应用时的冲突：
+每个用户一个仓库，ref 不包含用户名前缀，不同用户之间不会冲突。
+
+#### 7.3.2 定时扫描去重
+
+OSTree 对象以内容哈希命名且内容不可变，因此不同用户仓库中的同名对象内容
+必然相同。后台任务定期扫描所有用户仓库的 `objects/` 目录，把同名对象合并成
+硬链接，让它们共享同一个 inode：
 
 ```
-用户 alice 上传：main/org.deepin.base/23.1.0.3/x86_64/binary
-→ Global Ref: alice/main/org.deepin.base/23.1.0.3/x86_64/binary
+objects/<哈希前2位>/<哈希>.filez
 
-用户 bob 上传：main/org.deepin.base/23.1.0.3/x86_64/binary
-→ Global Ref: bob/main/org.deepin.base/23.1.0.3/x86_64/binary
+/repos/alice/objects/ab/abcd....filez ──┐
+/repos/bob/objects/ab/abcd....filez   ──┴──> 同一个 inode，只占一份磁盘
 ```
 
-#### 7.3.2 存储去重
+实现要点：
 
-如果两个应用中的文件内容相同，OSTree 会自动使用相同的对象存储，实现存储去重：
+- 按哈希前两位分 256 个桶逐桶扫描，内存中只保留当前桶的对象路径
+- 先 link 到临时文件再 rename 覆盖，任意时刻对象都完整可用
+- 同名但大小不同的对象视为损坏，跳过并记录日志
+- 扫描间隔由 `DEDUP_SCAN_INTERVAL` 控制（默认 10m，<=0 关闭）
 
-```
-Global OSTree
-├── objects/
-│   ├── 00/ (文件A的哈希对象)
-│   │   └── a1b2c3d4e5...
-│   ├── 01/
-│   └── ...
-```
+#### 7.3.3 存储收益
 
-#### 7.3.3 硬链接复制
-
-使用 `pull-local` 操作时，OSTree 创建硬链接而非复制文件：
-
-```bash
-ostree --repo=/repos/alice pull-local /var/lib/linglong-hub/global <commit>
-```
-
-这样能实现：
-- 零复制开销
-- 瞬间完成复制
-- 磁盘空间共享
+- 相同内容只占一份磁盘（跨用户、跨版本、跨文件）
+- 上传时只写自己的仓库，不需要向其他仓库复制数据
+- 删除某个版本时只删除本仓库的目录项，其他仓库共享的数据不会被误删
 
 ### 7.4 删除策略
 
-删除应用版本时：
-
 ```
-1. 从 Dev OSTree 删除引用
-   └── ostree --repo=/repos/alice refs --delete <dev_ref>
+1. 从用户仓库删除引用
+   └── ostree refs --delete <ref>
 
-2. 从 Global OSTree 删除引用
-   └── ostree --repo=/var/lib/linglong-hub/global refs --delete <global_ref>
+2. 刷新 summary
+   └── ostree summary -u
 
-3. 更新数据库（软删除）
-   └── SET deleted_at = NOW() WHERE id = ?
+3. 删除数据库记录
 
-4. 孤立对象清理（异步任务）
+4. 异步 prune
    └── ostree prune --refs-only --depth=0
+   └── 只删本仓库不再被引用的对象目录项，其他仓库的硬链接仍然保留数据
 ```
+
+### 7.5 部署要求
+
+- 所有用户仓库必须位于同一文件系统，硬链接才能生效
+- 去重是最终一致的：扫描执行前，重复内容会各占一份空间
 
 ---
 
@@ -1124,7 +1072,7 @@ llh_token_{random_64_chars}
 ├── 删除自己的应用
 ├── 创建 Token
 ├── 管理 Token
-└── 访问自己的 Dev 仓库
+└── 访问自己的仓库
 
 Token 权限（可配置）
 ├── upload: 上传应用
@@ -1157,9 +1105,9 @@ Token 权限（可配置）
 ### 8.3 OSTree 安全
 
 #### 8.3.1 仓库访问控制
-- Dev 仓库通过用户名路径隔离
-- 每个用户只能访问自己的仓库
-- Global 仓库不对外暴露
+- 每个用户一个仓库，通过用户名路径隔离
+- 每个用户仓库的 refs/summary 只包含自己的应用
+- 去重只共享 objects 目录项，不会把其他用户的对象暴露到本仓库路径下
 
 #### 8.3.2 Commit 验证
 - 记录每个 Commit 的创建者
@@ -1588,7 +1536,6 @@ services:
       - JWT_SECRET=your-secret-key
       - GITHUB_CLIENT_ID=your-client-id
       - GITHUB_CLIENT_SECRET=your-client-secret
-      - OSTREE_GLOBAL_REPO=/data/global
       - OSTREE_REPOS_BASE=/data/repos
     volumes:
       - ./data:/data
@@ -1634,8 +1581,8 @@ volumes:
 | `GITHUB_CLIENT_ID` | GitHub OAuth Client ID | 是 |
 | `GITHUB_CLIENT_SECRET` | GitHub OAuth Client Secret | 是 |
 | `GITHUB_REDIRECT_URI` | OAuth 回调 URL | 是 |
-| `OSTREE_GLOBAL_REPO` | Global OSTree 仓库路径 | 是 |
-| `OSTREE_REPOS_BASE` | Dev OSTree 仓库基础路径 | 是 |
+| `OSTREE_REPOS_BASE` | 用户 OSTree 仓库基础路径 | 是 |
+| `DEDUP_SCAN_INTERVAL` | objects 去重扫描间隔（Go duration，<=0 关闭）| 否，默认 10m |
 | `MAX_UPLOAD_SIZE` | 最大上传大小（字节）| 否，默认 2GB |
 
 ---
@@ -1701,13 +1648,13 @@ func GetAppList(page, pageSize int) ([]Application, error) {
 ### 11.3 OSTree 优化
 
 #### 11.3.1 存储优化
-- OSTree 自动去重相同文件
+- 定时扫描 objects 目录，跨仓库用硬链接共享相同文件
 - 使用 archive mode 优化传输效率
-- 定期清理孤立对象
+- 删除版本后异步 prune 清理孤立对象
 
-#### 11.3.2 传输优化
-- 使用 pull-local 实现硬链接复制
-- 批量操作减少系统调用
+#### 11.3.2 上传优化
+- 上传时只做一次 commit，不再向其他仓库复制对象
+- 版本查重提前到 commit 之前，避免无效写入
 
 ---
 

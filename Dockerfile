@@ -33,7 +33,7 @@ COPY --from=builder /app/server .
 COPY --from=builder /app/static ./static
 
 # 创建必要的目录
-RUN mkdir -p /var/lib/linglong-hub/global /var/lib/linglong-hub/repos /tmp/uploads
+RUN mkdir -p /var/lib/linglong-hub/repos /tmp/uploads
 
 # 暴露端口
 EXPOSE 8080
