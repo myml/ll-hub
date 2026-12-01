@@ -295,6 +295,28 @@ async function loadApps() {
     renderPagination(data.data.total);
 }
 
+// 列表里的开发者只显示昵称，没有昵称时退回用户名
+function ownerNickname(owner) {
+    if (!owner) {
+        return '';
+    }
+    return (owner.nickname || '').trim() || (owner.username || '').trim();
+}
+
+// 详情里的开发者显示：昵称(用户名)；没有昵称或与用户名相同时只显示用户名
+// 括号与用户名用灰色样式，和昵称区分开
+function ownerLabelHTML(owner) {
+    if (!owner) {
+        return '';
+    }
+    const nickname = (owner.nickname || '').trim();
+    const username = (owner.username || '').trim();
+    if (!nickname || nickname === username) {
+        return escapeAttr(username);
+    }
+    return `${escapeAttr(nickname)}<span class="owner-username">(${escapeAttr(username)})</span>`;
+}
+
 // 渲染应用列表
 function renderApps(apps) {
     const appsList = document.getElementById('apps-list');
@@ -311,7 +333,7 @@ function renderApps(apps) {
             <p class="app-description">${app.description || '暂无描述'}</p>
             <div class="app-meta">
                 <span class="app-kind">${app.kind}</span>
-                <span class="app-owner">by @${app.owner.username}</span>
+                <span class="app-owner">by ${ownerNickname(app.owner)}</span>
             </div>
         </div>
     `).join('');
@@ -331,7 +353,7 @@ function showInstallModal(app) {
 
     appNameEl.textContent = app.name;
     appIdEl.textContent = app.id_str;
-    appOwnerEl.textContent = '@' + app.owner.username;
+    appOwnerEl.innerHTML = ownerLabelHTML(app.owner);
     appKindEl.textContent = app.kind;
 
     if (app.base) {

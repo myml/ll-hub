@@ -765,6 +765,12 @@ body {
     gap: 0.25rem;
 }
 
+/* 开发者展示：昵称(用户名)，括号与用户名弱化显示 */
+.owner-username {
+    color: var(--light-text);
+    font-weight: 400;
+}
+
 .app-info-label {
     font-size: 0.7rem;
     color: var(--light-text);
