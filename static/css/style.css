@@ -92,6 +92,44 @@ body {
     color: var(--text-color);
 }
 
+/* 用户信息悬浮框：昵称 / 用户名 / 登录平台 */
+.user-chip {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: default;
+    outline: none;
+}
+
+.user-chip::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(0, 0, 0, 0.85);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.7;
+    text-align: left;
+    padding: 0.45rem 0.7rem;
+    border-radius: 4px;
+    white-space: pre;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.15s ease;
+    z-index: 1000;
+}
+
+.user-chip:hover::after,
+.user-chip:focus-within::after {
+    opacity: 1;
+    visibility: visible;
+}
+
 .btn-login, .user-info a {
     background: var(--primary-color);
     color: #fff;

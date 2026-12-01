@@ -29,7 +29,28 @@
 
             <section class="guide-section">
                 <h2>简介</h2>
-                <p>每个用户都有单独的仓库，无需担心 appid 冲突。打开 <a href="https://hub-test.linyaps.org.cn" target="_blank">https://hub-test.linyaps.org.cn</a> ，点击右上角登录按钮即可开始使用（支持 GitHub，以及部署方配置的通用 OIDC，如 GitLab、Keycloak 等）。</p>
+                <p>每个用户都有单独的仓库，无需担心 appid 冲突。打开本站首页，点击右上角登录按钮即可开始使用，支持的登录方式由部署方配置（本站：<span data-provider-name>登录提供方</span>）。</p>
+            </section>
+
+            <section class="guide-section">
+                <h2>我的用户名是什么</h2>
+                <div class="guide-steps">
+                    <div class="step">
+                        <div class="step-number">1</div>
+                        <div class="step-content">
+                            <h3>登录</h3>
+                            <p>点击右上角「<span data-provider-name>登录提供方</span> 登录」，跳转到身份平台完成授权。首次登录会自动创建本站账号，无需单独注册。</p>
+                        </div>
+                    </div>
+                    <div class="step">
+                        <div class="step-number">2</div>
+                        <div class="step-content">
+                            <h3>查看用户名</h3>
+                            <p>登录后把鼠标移到右上角的头像/昵称上，悬浮框里会显示<strong>昵称</strong>、<strong>用户名</strong>和<strong>登录平台</strong>。<code>$LINGLONG_USERNAME</code>、<code>--repo-name</code>、以及仓库地址里的用户名，都填悬浮框中的「用户名」。</p>
+                            <p class="form-hint">用户名取自身份平台的账号名，若与已有用户重复会自动加数字后缀（如 zhangsan1），以悬浮框显示的为准。</p>
+                        </div>
+                    </div>
+                </div>
             </section>
 
             <section class="guide-section">
@@ -39,17 +60,17 @@
                         <div class="step-number">1</div>
                         <div class="step-content">
                             <h3>登录平台创建 Token</h3>
-                            <p>在 Token 管理页面创建认证 Token，用于后续推送操作。</p>
+                            <p>登录后打开「Token 管理」页面创建认证 Token，用于后续推送操作。</p>
                         </div>
                     </div>
                     <div class="step">
                         <div class="step-number">2</div>
                         <div class="step-content">
                             <h3>配置环境变量</h3>
-                            <p>设置 GitHub 用户名和 Token：</p>
+                            <p>设置你的<strong>用户名</strong>（右上角悬浮框里的「用户名」）和 Token：</p>
                             <div class="code-block">
-                                <pre><code>export LINGLONG_USERNAME=$github_username
-export LINGLONG_PASSWORD=$token</code></pre>
+                                <pre><code>export LINGLONG_USERNAME=&lt;右上角悬浮框里的用户名&gt;
+export LINGLONG_PASSWORD=&lt;Token 管理页创建的 Token&gt;</code></pre>
                             </div>
                         </div>
                     </div>
@@ -59,7 +80,7 @@ export LINGLONG_PASSWORD=$token</code></pre>
                             <h3>添加仓库</h3>
                             <p>使用 ll-builder 添加您的仓库：</p>
                             <div class="code-block">
-                                <pre><code>ll-builder repo add $github_username https://hub-test.linyaps.org.cn</code></pre>
+                                <pre><code>ll-builder repo add $LINGLONG_USERNAME {{HUB_URL}}</code></pre>
                             </div>
                         </div>
                     </div>
@@ -69,7 +90,7 @@ export LINGLONG_PASSWORD=$token</code></pre>
                             <h3>推送应用</h3>
                             <p>使用 ll-builder 推送应用到仓库：</p>
                             <div class="code-block">
-                                <pre><code>ll-builder push --repo-name $github_username --repo-url https://hub-test.linyaps.org.cn</code></pre>
+                                <pre><code>ll-builder push --repo-name $LINGLONG_USERNAME --repo-url {{HUB_URL}}</code></pre>
                             </div>
                         </div>
                     </div>
@@ -83,9 +104,9 @@ export LINGLONG_PASSWORD=$token</code></pre>
                         <div class="step-number">1</div>
                         <div class="step-content">
                             <h3>添加信任的开发者仓库</h3>
-                            <p>使用 ll-cli 添加您信任的开发者：</p>
+                            <p>使用 ll-cli 添加您信任的开发者，仓库名填<strong>开发者</strong>的用户名（同样看对方首页右上角的悬浮框）：</p>
                             <div class="code-block">
-                                <pre><code>ll-cli repo add $github_username https://hub-test.linyaps.org.cn</code></pre>
+                                <pre><code>ll-cli repo add $LINGLONG_USERNAME {{HUB_URL}}</code></pre>
                             </div>
                         </div>
                     </div>

@@ -86,24 +86,79 @@ async function fillLoginActions(root = document) {
     });
 }
 
+// 填充使用说明页中的占位符：{{HUB_URL}} 换成当前站点地址，[data-provider-name] 换成登录提供方名称
+async function fillGuidePlaceholders(root = document) {
+    const scope = root || document;
+    const codeBlocks = scope.querySelectorAll('code');
+    const providerSlots = scope.querySelectorAll('[data-provider-name]');
+    if (codeBlocks.length === 0 && providerSlots.length === 0) {
+        return;
+    }
+
+    const origin = window.location.origin;
+    codeBlocks.forEach(code => {
+        if (code.textContent.includes('{{HUB_URL}}')) {
+            code.textContent = code.textContent.split('{{HUB_URL}}').join(origin);
+        }
+    });
+
+    if (providerSlots.length > 0) {
+        const providers = await fetchAuthProviders();
+        const names = providers.map(provider => provider.display_name || provider.name).join(' / ');
+        if (names) {
+            providerSlots.forEach(slot => {
+                slot.textContent = names;
+            });
+        }
+    }
+}
+
+// provider 名 → 展示名（取不到就用原名）
+function providerDisplayName(providers, name) {
+    const hit = (providers || []).find(provider => provider.name === name);
+    return (hit && (hit.display_name || hit.name)) || name || '未知';
+}
+
+// 转义属性值，避免昵称/用户名里的引号破坏 data-tooltip
+function escapeAttr(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+}
+
 // 更新导航栏
-function updateNavigation() {
+async function updateNavigation() {
     const navUser = document.getElementById('nav-user');
     if (!navUser) {
         return;
     }
 
     if (state.user) {
+        const providers = await fetchAuthProviders();
+        // 等待期间状态可能已变化
+        if (!state.user) {
+            return;
+        }
+
         const avatarUrl = state.user.avatar_url || '';
-        const displayName = state.user.nickname || state.user.username;
-        const avatarHtml = avatarUrl 
-            ? `<img src="${avatarUrl}" alt="${displayName}" class="user-avatar">`
-            : `<span class="user-avatar-placeholder">${displayName.charAt(0).toUpperCase()}</span>`;
-        
+        const nickname = state.user.nickname || state.user.username;
+        const tooltip = [
+            `昵称：${nickname}`,
+            `用户名：${state.user.username}`,
+            `登录平台：${providerDisplayName(providers, state.user.provider)}`,
+        ].join('\n');
+        const avatarHtml = avatarUrl
+            ? `<img src="${avatarUrl}" alt="${nickname}" class="user-avatar">`
+            : `<span class="user-avatar-placeholder">${nickname.charAt(0).toUpperCase()}</span>`;
+
         navUser.innerHTML = `
             <span class="user-info">
-                ${avatarHtml}
-                <span class="user-name">${displayName}</span>
+                <span class="user-chip" tabindex="0" data-tooltip="${escapeAttr(tooltip)}">
+                    ${avatarHtml}
+                    <span class="user-name">${nickname}</span>
+                </span>
                 <a href="/api/auth/logout" onclick="logout(event)">退出</a>
             </span>
         `;
@@ -274,7 +329,7 @@ function showInstallModal(app) {
     }
 
     appDescEl.textContent = app.description || '暂无描述';
-    repoAddCmd.textContent = `ll-cli repo add ${app.owner.username} https://hub-test.linyaps.org.cn`;
+    repoAddCmd.textContent = `ll-cli repo add ${app.owner.username} ${window.location.origin}`;
     installCmd.textContent = `ll-cli install ${app.id_str}`;
 
     modal.style.display = 'flex';
@@ -446,4 +501,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 填充页面内的登录按钮占位容器（如“请先登录”提示框）
     fillLoginActions();
+
+    // 填充使用说明页的站点地址与登录提供方名称
+    fillGuidePlaceholders();
 });
