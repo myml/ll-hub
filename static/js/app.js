@@ -12,8 +12,19 @@ const state = {
     }
 };
 
-// 检查登录状态
+// 登录状态请求缓存（多个页面脚本会同时调用，避免重复请求）
+let loginStatusPromise = null;
+
+// 检查登录状态（结果缓存，重复调用共用同一个请求）
 async function checkLoginStatus() {
+    if (!loginStatusPromise) {
+        loginStatusPromise = requestLoginStatus();
+    }
+    return loginStatusPromise;
+}
+
+// 实际请求登录状态
+async function requestLoginStatus() {
     try {
         const data = await apiRequest('/api/user/info', { silent: true });
         if (data.data) {
@@ -30,9 +41,57 @@ async function checkLoginStatus() {
     return false;
 }
 
+// 登录提供商缓存（只请求一次；失败后降级为空列表）
+let authProvidersPromise = null;
+
+// 获取可用登录提供商（公开接口，失败静默降级，不弹窗）
+async function fetchAuthProviders() {
+    if (!authProvidersPromise) {
+        authProvidersPromise = (async () => {
+            try {
+                const data = await apiRequest('/api/auth/providers', { silent: true });
+                const providers = data.data && data.data.providers;
+                return Array.isArray(providers) ? providers : [];
+            } catch (error) {
+                console.error('Failed to fetch auth providers:', error);
+                return [];
+            }
+        })();
+    }
+    return authProvidersPromise;
+}
+
+// 根据提供商列表生成登录按钮 HTML（providers 为空时返回空字符串）
+function loginButtonsHTML(providers, btnClass) {
+    if (!providers || providers.length === 0) {
+        return '';
+    }
+    const cls = btnClass || 'btn-primary';
+    return providers.map(provider =>
+        `<a href="${provider.login_url}" class="${cls}">${provider.display_name} 登录</a>`
+    ).join('');
+}
+
+// 填充页面中的登录按钮占位容器（[data-login-actions]，class 取 data-login-class）
+async function fillLoginActions(root = document) {
+    const containers = (root || document).querySelectorAll('[data-login-actions]');
+    if (containers.length === 0) {
+        return;
+    }
+
+    const providers = await fetchAuthProviders();
+    containers.forEach(container => {
+        const btnClass = container.dataset.loginClass || 'btn-primary';
+        container.innerHTML = loginButtonsHTML(providers, btnClass);
+    });
+}
+
 // 更新导航栏
 function updateNavigation() {
     const navUser = document.getElementById('nav-user');
+    if (!navUser) {
+        return;
+    }
 
     if (state.user) {
         const avatarUrl = state.user.avatar_url || '';
@@ -49,9 +108,15 @@ function updateNavigation() {
             </span>
         `;
     } else {
-        navUser.innerHTML = `
-            <a href="/auth/github" class="btn-login">GitHub 登录</a>
-        `;
+        // 未登录：清空后按接口返回的提供商渲染登录按钮（失败时不显示按钮）
+        navUser.innerHTML = '';
+        fetchAuthProviders().then(providers => {
+            // 请求期间状态可能已变化，避免覆盖已登录界面
+            if (state.user) {
+                return;
+            }
+            navUser.innerHTML = loginButtonsHTML(providers, 'btn-login');
+        });
     }
 }
 
@@ -307,13 +372,19 @@ function handleSearch() {
     loadApps();
 }
 
-// 初始化事件监听
+// 初始化事件监听（仅首页有搜索与列表元素，其他页面直接跳过）
 function initEventListeners() {
+    const searchBtn = document.getElementById('search-btn');
+    const searchInput = document.getElementById('search-input');
+    if (!searchBtn || !searchInput) {
+        return;
+    }
+
     // 搜索按钮
-    document.getElementById('search-btn').addEventListener('click', handleSearch);
+    searchBtn.addEventListener('click', handleSearch);
 
     // 搜索框回车事件
-    document.getElementById('search-input').addEventListener('keypress', (e) => {
+    searchInput.addEventListener('keypress', (e) => {
         if (e.key === 'Enter') {
             handleSearch();
         }
@@ -322,7 +393,19 @@ function initEventListeners() {
 
 // 页面加载完成
 document.addEventListener('DOMContentLoaded', () => {
-    initEventListeners();
+    // 只有首页同时存在搜索框和应用列表，其他页面不执行首页逻辑
+    const isHomePage = document.getElementById('search-input') !== null;
+    if (isHomePage) {
+        initEventListeners();
+    }
+
+    // 所有页面都初始化登录状态与导航栏
     checkLoginStatus();
-    loadApps();
+
+    if (isHomePage) {
+        loadApps();
+    }
+
+    // 填充页面内的登录按钮占位容器（如“请先登录”提示框）
+    fillLoginActions();
 });

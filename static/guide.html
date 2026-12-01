@@ -19,7 +19,7 @@
             <a href="/static/tokens.html">Token 管理</a>
         </div>
         <div class="nav-user" id="nav-user">
-            <a href="/auth/github" class="btn-login">GitHub 登录</a>
+            <!-- 登录按钮由 app.js 根据 /api/auth/providers 动态渲染 -->
         </div>
     </nav>
 
@@ -29,7 +29,7 @@
 
             <section class="guide-section">
                 <h2>简介</h2>
-                <p>每个用户都有单独的仓库，无需担心 appid 冲突。打开 <a href="https://hub-test.linyaps.org.cn" target="_blank">https://hub-test.linyaps.org.cn</a> 使用 GitHub 登录即可开始使用。</p>
+                <p>每个用户都有单独的仓库，无需担心 appid 冲突。打开 <a href="https://hub-test.linyaps.org.cn" target="_blank">https://hub-test.linyaps.org.cn</a> ，点击右上角登录按钮即可开始使用（支持 GitHub，以及部署方配置的通用 OIDC，如 GitLab、Keycloak 等）。</p>
             </section>
 
             <section class="guide-section">

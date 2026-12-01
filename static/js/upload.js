@@ -13,9 +13,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.querySelector('.upload-section').innerHTML = `
             <div class="login-prompt">
                 <p>请先登录后再上传应用</p>
-                <a href="/auth/github" class="btn-primary">GitHub 登录</a>
+                <div data-login-actions data-login-class="btn-primary"></div>
             </div>
         `;
+        // 登录按钮由 /api/auth/providers 动态渲染（失败时不显示按钮）
+        fillLoginActions();
     }
 });
 

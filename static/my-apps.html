@@ -19,7 +19,7 @@
             <a href="/static/tokens.html">Token 管理</a>
         </div>
         <div class="nav-user" id="nav-user">
-            <a href="/auth/github" class="btn-login">GitHub 登录</a>
+            <!-- 登录按钮由 app.js 根据 /api/auth/providers 动态渲染 -->
         </div>
     </nav>
 
@@ -38,7 +38,7 @@
 
         <div id="login-prompt" class="login-prompt" style="display: none;">
             <p>请先登录查看您的应用</p>
-            <a href="/auth/github" class="btn-primary">GitHub 登录</a>
+            <div data-login-actions data-login-class="btn-primary"></div>
         </div>
     </main>
 
