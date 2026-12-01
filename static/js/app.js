@@ -144,20 +144,32 @@ async function updateNavigation() {
 
         const avatarUrl = state.user.avatar_url || '';
         const nickname = state.user.nickname || state.user.username;
-        const tooltip = [
-            `昵称：${nickname}`,
-            `用户名：${state.user.username}`,
-            `登录平台：${providerDisplayName(providers, state.user.provider)}`,
-        ].join('\n');
+        const providerName = providerDisplayName(providers, state.user.provider);
         const avatarHtml = avatarUrl
-            ? `<img src="${avatarUrl}" alt="${nickname}" class="user-avatar">`
-            : `<span class="user-avatar-placeholder">${nickname.charAt(0).toUpperCase()}</span>`;
+            ? `<img src="${avatarUrl}" alt="${escapeAttr(nickname)}" class="user-avatar">`
+            : `<span class="user-avatar-placeholder">${escapeAttr(nickname.charAt(0).toUpperCase())}</span>`;
 
+        // 悬浮框用真实 DOM（而不是 title / ::after 伪元素），文字可选中、可复制
         navUser.innerHTML = `
             <span class="user-info">
-                <span class="user-chip" tabindex="0" data-tooltip="${escapeAttr(tooltip)}">
+                <span class="user-chip" tabindex="0">
                     ${avatarHtml}
-                    <span class="user-name">${nickname}</span>
+                    <span class="user-name">${escapeAttr(nickname)}</span>
+                    <span class="user-tooltip" role="tooltip">
+                        <span class="user-tooltip-row">
+                            <span class="user-tooltip-label">昵称</span>
+                            <span class="user-tooltip-value">${escapeAttr(nickname)}</span>
+                        </span>
+                        <span class="user-tooltip-row">
+                            <span class="user-tooltip-label">用户名</span>
+                            <span class="user-tooltip-value">${escapeAttr(state.user.username)}</span>
+                            <button type="button" class="user-tooltip-copy" data-copy-text="${escapeAttr(state.user.username)}">复制</button>
+                        </span>
+                        <span class="user-tooltip-row">
+                            <span class="user-tooltip-label">登录平台</span>
+                            <span class="user-tooltip-value">${escapeAttr(providerName)}</span>
+                        </span>
+                    </span>
                 </span>
                 <a href="/api/auth/logout" onclick="logout(event)">退出</a>
             </span>
@@ -362,6 +374,29 @@ function fallbackCopyText(text) {
     }
 }
 
+// 复制任意文本，btn 用于显示"已复制"反馈
+async function copyText(text, btn) {
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            fallbackCopyText(text);
+        }
+        if (btn) {
+            const originalText = btn.textContent;
+            btn.textContent = '已复制';
+            setTimeout(() => {
+                btn.textContent = originalText;
+            }, 1500);
+        }
+        return true;
+    } catch (err) {
+        console.error('复制失败:', err);
+        alert('复制失败，请手动复制');
+        return false;
+    }
+}
+
 // 复制到剪贴板（event 由调用方传入，不要依赖已废弃的全局 event）
 async function copyToClipboard(elementId, event) {
     const element = document.getElementById(elementId);
@@ -369,33 +404,19 @@ async function copyToClipboard(elementId, event) {
         console.error('复制失败: 找不到元素', elementId);
         return;
     }
-    const text = element.textContent;
     // currentTarget 是绑定事件的按钮本身；调用方没传 event 时只是不改变按钮文案
-    const btn = (event && event.currentTarget) || null;
-
-    const markCopied = () => {
-        if (!btn) {
-            return;
-        }
-        const originalText = btn.textContent;
-        btn.textContent = '已复制';
-        setTimeout(() => {
-            btn.textContent = originalText;
-        }, 2000);
-    };
-
-    try {
-        if (navigator.clipboard && window.isSecureContext) {
-            await navigator.clipboard.writeText(text);
-        } else {
-            fallbackCopyText(text);
-        }
-        markCopied();
-    } catch (err) {
-        console.error('复制失败:', err);
-        alert('复制失败，请手动复制');
-    }
+    await copyText(element.textContent, (event && event.currentTarget) || null);
 }
+
+// 悬浮框里的"复制用户名"按钮（事件委托，导航栏内容会重新渲染）
+document.addEventListener('click', (event) => {
+    const copyBtn = event.target.closest('.user-tooltip-copy');
+    if (!copyBtn) {
+        return;
+    }
+    event.preventDefault();
+    copyText(copyBtn.dataset.copyText || '', copyBtn);
+});
 
 // 点击模态框外部关闭
 document.addEventListener('click', (event) => {
