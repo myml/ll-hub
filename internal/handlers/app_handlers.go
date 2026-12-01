@@ -51,22 +51,25 @@ func (h *Handlers) ListApps(c *gin.Context) {
 		appIDs[i] = a.ID
 	}
 
-	// 获取每个应用的最新版本
+	// 获取每个应用的最新版本（版本号与包大小）
 	type LatestVersion struct {
 		AppID   int64
 		Version string
+		Size    int64
 	}
 	var latestVersions []LatestVersion
 	if len(appIDs) > 0 {
 		database.DB.Model(&model.AppVersion{}).
-			Select("app_id, version").
+			Select("app_id, version, size").
 			Where("app_id IN ?", appIDs).
 			Where("(app_id, created_at) IN (SELECT app_id, MAX(created_at) FROM app_versions GROUP BY app_id)").
 			Find(&latestVersions)
 	}
 	latestVersionMap := make(map[int64]string)
+	latestSizeMap := make(map[int64]int64)
 	for _, lv := range latestVersions {
 		latestVersionMap[lv.AppID] = lv.Version
+		latestSizeMap[lv.AppID] = lv.Size
 	}
 
 	// 获取每个应用的版本数量
@@ -102,6 +105,7 @@ func (h *Handlers) ListApps(c *gin.Context) {
 				"nickname": a.User.Nickname,
 			},
 			"latest_version": latestVersionMap[a.ID],
+			"latest_size":    latestSizeMap[a.ID],
 			"versions_count": versionCountMap[a.ID],
 			"created_at":     a.CreatedAt,
 			"updated_at":     a.UpdatedAt,
@@ -139,6 +143,17 @@ func (h *Handlers) GetApp(c *gin.Context) {
 		return
 	}
 
+	// 最新版本用于在应用信息里展示版本号与包大小（没有版本时保持空/0）
+	var latest model.AppVersion
+	var latestVersion string
+	var latestSize int64
+	if err := database.DB.Where("app_id = ?", app.ID).
+		Order("created_at DESC, id DESC").
+		First(&latest).Error; err == nil {
+		latestVersion = latest.Version
+		latestSize = latest.Size
+	}
+
 	SuccessResponse(c, gin.H{
 		"id":          app.ID,
 		"name":        app.Name,
@@ -152,8 +167,10 @@ func (h *Handlers) GetApp(c *gin.Context) {
 			"nickname":   app.User.Nickname,
 			"avatar_url": app.User.AvatarURL,
 		},
-		"created_at": app.CreatedAt,
-		"updated_at": app.UpdatedAt,
+		"latest_version": latestVersion,
+		"latest_size":    latestSize,
+		"created_at":     app.CreatedAt,
+		"updated_at":     app.UpdatedAt,
 	})
 }
 

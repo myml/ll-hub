@@ -55,6 +55,8 @@ function renderAppDetail(app) {
                 <div class="app-meta">
                     <span class="app-kind">${app.kind}</span>
                     <span class="app-base">Base: ${app.base || 'N/A'}</span>
+                    <span class="app-version">版本: ${escapeAttr(app.latest_version || '暂无版本')}</span>
+                    <span class="app-size">大小: ${formatSize(app.latest_size)}</span>
                     <span class="app-owner">
                         ${ownerAvatarHtml}
                         ${ownerName}
@@ -205,21 +207,6 @@ async function deleteVersion(versionId) {
     } catch (error) {
         alert('删除失败: ' + error.message);
     }
-}
-
-// 格式化文件大小
-function formatSize(bytes) {
-    if (!bytes) return 'N/A';
-    const units = ['B', 'KB', 'MB', 'GB'];
-    let unitIndex = 0;
-    let size = bytes;
-    
-    while (size >= 1024 && unitIndex < units.length - 1) {
-        size /= 1024;
-        unitIndex++;
-    }
-    
-    return `${size.toFixed(2)} ${units[unitIndex]}`;
 }
 
 // 格式化日期

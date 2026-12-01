@@ -339,6 +339,22 @@ function renderApps(apps) {
     `).join('');
 }
 
+// 格式化文件/包大小
+function formatSize(bytes) {
+    const value = Number(bytes);
+    if (!Number.isFinite(value) || value <= 0) return 'N/A';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let unitIndex = 0;
+    let size = value;
+
+    while (size >= 1024 && unitIndex < units.length - 1) {
+        size /= 1024;
+        unitIndex++;
+    }
+
+    return `${size.toFixed(2)} ${units[unitIndex]}`;
+}
+
 // 显示安装对话框
 function showInstallModal(app) {
     const modal = document.getElementById('install-modal');
@@ -347,6 +363,8 @@ function showInstallModal(app) {
     const appOwnerEl = document.getElementById('modal-app-owner');
     const appKindEl = document.getElementById('modal-app-kind');
     const appBaseEl = document.getElementById('modal-app-base');
+    const appVersionEl = document.getElementById('modal-app-version');
+    const appSizeEl = document.getElementById('modal-app-size');
     const appDescEl = document.getElementById('modal-app-description');
     const repoAddCmd = document.getElementById('repo-add-cmd');
     const installCmd = document.getElementById('install-cmd');
@@ -361,6 +379,9 @@ function showInstallModal(app) {
     } else {
         appBaseEl.textContent = '-';
     }
+
+    appVersionEl.textContent = app.latest_version || '暂无版本';
+    appSizeEl.textContent = formatSize(app.latest_size);
 
     appDescEl.textContent = app.description || '暂无描述';
     repoAddCmd.textContent = `ll-cli repo add ${app.owner.username} ${window.location.origin}`;

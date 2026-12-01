@@ -831,12 +831,8 @@ GET /api/apps?page=1&page_size=20&channel=main&kind=runtime&q=deepin
           "username": "alice",
           "nickname": "Alice Developer"
         },
-        "latest_version": {
-          "version": "23.1.0.3",
-          "channel": "main",
-          "arch": "x86_64",
-          "size": 413747564
-        },
+        "latest_version": "23.1.0.3",
+        "latest_size": 413747564,
         "versions_count": 5,
         "created_at": "2024-01-01T00:00:00Z",
         "updated_at": "2024-01-15T00:00:00Z"
@@ -890,6 +886,8 @@ GET /api/apps/{app_id}
       "nickname": "Alice Developer",
       "avatar_url": "https://github.com/alice.png"
     },
+    "latest_version": "23.1.0.3",
+    "latest_size": 413747564,
     "created_at": "2024-01-01T00:00:00Z",
     "updated_at": "2024-01-15T00:00:00Z"
   }
