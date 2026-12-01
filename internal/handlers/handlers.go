@@ -151,15 +151,15 @@ func AuthMiddleware() gin.HandlerFunc {
 
 		// 方式3: 从 Cookie 中获取用户 ID（向后兼容）
 		if userID == 0 {
-			userIDCookie, err := c.Cookie("user_id")
+			userIDCookieValue, err := c.Cookie(userIDCookie)
 			if err == nil {
 				// 验证用户 ID 是否有效
 				var user model.User
-				if err := database.DB.First(&user, userIDCookie).Error; err == nil {
+				if err := database.DB.First(&user, userIDCookieValue).Error; err == nil {
 					userID = user.ID
 				} else {
 					// 用户不存在，清除 cookie
-					c.SetCookie("user_id", "", -1, "/", "", false, true)
+					c.SetCookie(userIDCookie, "", -1, "/", "", false, true)
 				}
 			}
 		}
@@ -213,6 +213,6 @@ func (h *Handlers) HealthCheck(c *gin.Context) {
 // Logout 登出
 func (h *Handlers) Logout(c *gin.Context) {
 	// 清除 cookie
-	c.SetCookie("user_id", "", -1, "/", "", false, true)
+	c.SetCookie(userIDCookie, "", -1, "/", "", false, true)
 	SuccessResponse(c, nil)
 }

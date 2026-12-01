@@ -10,11 +10,20 @@ import (
 
 // User 用户表
 type User struct {
-	ID        int64     `gorm:"primaryKey;autoIncrement" json:"id"`
-	GithubID  string    `gorm:"type:varchar(64);uniqueIndex;not null" json:"github_id"`
-	Username  string    `gorm:"type:varchar(64);uniqueIndex;not null;index" json:"username"`
-	Nickname  string    `gorm:"type:varchar(128);not null" json:"nickname"`
-	AvatarURL string    `gorm:"type:varchar(512)" json:"avatar_url"`
+	ID int64 `gorm:"primaryKey;autoIncrement" json:"id"`
+	// Provider 身份提供方（github / oidc），与 Subject 一起唯一标识一个外部身份
+	Provider string `gorm:"type:varchar(32);not null;default:'';index" json:"provider"`
+	// Subject 提供方内的稳定用户 ID（OIDC 的 sub、GitHub 的数字 ID）
+	Subject string `gorm:"type:varchar(255);not null;default:'';index" json:"subject"`
+	// GithubID 历史字段，保留以兼容旧数据；新用户一律通过 Provider+Subject 定位
+	// 使用指针类型以便 OIDC 用户为 NULL（唯一索引允许多个 NULL）
+	GithubID  *string `gorm:"type:varchar(64);uniqueIndex" json:"github_id,omitempty"`
+	Username  string  `gorm:"type:varchar(64);uniqueIndex;not null;index" json:"username"`
+	Nickname  string  `gorm:"type:varchar(128);not null" json:"nickname"`
+	AvatarURL string  `gorm:"type:varchar(512)" json:"avatar_url"`
+	Email     string  `gorm:"type:varchar(255)" json:"email,omitempty"`
+	// Groups 身份提供方返回的用户组（JSON 数组字符串，仅 OIDC 有），每次登录刷新
+	Groups    string    `gorm:"type:text;not null;default:''" json:"groups,omitempty"`
 	CreatedAt time.Time `gorm:"not null;default:CURRENT_TIMESTAMP" json:"created_at"`
 	UpdatedAt time.Time `gorm:"not null;default:CURRENT_TIMESTAMP" json:"updated_at"`
 

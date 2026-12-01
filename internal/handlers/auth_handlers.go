@@ -4,12 +4,26 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/wrj97/linglong-hub/internal/auth"
-	"github.com/wrj97/linglong-hub/internal/config"
 	"github.com/wrj97/linglong-hub/internal/database"
 	"github.com/wrj97/linglong-hub/internal/model"
+	"golang.org/x/oauth2"
+)
+
+const (
+	// oauthStateCookie 存放 OAuth state 的 Cookie 名（CSRF 防护）
+	oauthStateCookie = "oauth_state"
+	// pkceVerifierCookie 存放 PKCE code_verifier 的 Cookie 名
+	pkceVerifierCookie = "oauth_pkce_verifier"
+	// userIDCookie 登录成功后写入的用户 ID Cookie
+	userIDCookie = "user_id"
+	// userIDCookieTTL 登录态有效期（秒），7 天
+	userIDCookieTTL = 86400 * 7
+	// authFlowCookieTTL 登录流程中间态 Cookie 的有效期（秒），5 分钟
+	authFlowCookieTTL = 300
 )
 
 // GetUserInfo 获取用户信息
@@ -29,104 +43,133 @@ func (h *Handlers) GetUserInfo(c *gin.Context) {
 		"username":   user.Username,
 		"nickname":   user.Nickname,
 		"avatar_url": user.AvatarURL,
+		"provider":   user.Provider,
 		"created_at": user.CreatedAt,
 	})
 }
 
-// GitHubOAuth GitHub OAuth 登录
-func (h *Handlers) GitHubOAuth(c *gin.Context) {
-	// 从配置中获取 GitHub OAuth 配置（已从环境变量加载）
-	cfg, err := config.Load()
-	if err != nil {
-		ErrorResponse(c, 50001, "failed to load config")
+// AuthProvidersHandler 返回已启用的登录方式（GET /api/auth/providers）
+//
+// 前端据此动态渲染登录按钮，新增提供方时前端无需改动。
+func (h *Handlers) AuthProvidersHandler(c *gin.Context) {
+	providers := auth.Providers()
+
+	list := make([]gin.H, 0, len(providers))
+	for _, provider := range providers {
+		list = append(list, gin.H{
+			"name":         provider.Name(),
+			"display_name": provider.DisplayName(),
+			"login_url":    "/auth/" + provider.Name(),
+		})
+	}
+
+	SuccessResponse(c, gin.H{"providers": list})
+}
+
+// LoginHandler 登录入口（GET /auth/:provider）
+//
+// 生成 state（防 CSRF）与可选的 PKCE code_verifier，写入 HttpOnly Cookie 后
+// 跳转到身份提供方的授权页。
+func (h *Handlers) LoginHandler(c *gin.Context) {
+	provider, ok := auth.GetProvider(c.Param("provider"))
+	if !ok {
+		ErrorResponse(c, ErrCodeInvalidRequest, "unknown login provider")
 		return
 	}
 
-	// 创建 GitHub OAuth 处理器
-	oauthHandler := auth.NewGitHubOAuthHandler(
-		cfg.GitHub.ClientID,
-		cfg.GitHub.ClientSecret,
-		cfg.GitHub.RedirectURI,
-	)
-
-	// 生成随机 state 参数用于 CSRF 防护
 	state, err := generateState()
 	if err != nil {
-		ErrorResponse(c, 50001, "failed to generate state")
+		ErrorResponse(c, ErrCodeInternalError, "failed to generate state")
+		return
+	}
+	// state 带上 provider 前缀，防止一个提供方签发的 state 被用于另一个提供方
+	state = provider.Name() + ":" + state
+
+	codeVerifier := ""
+	if provider.UsesPKCE() {
+		codeVerifier = oauth2.GenerateVerifier()
+		c.SetCookie(pkceVerifierCookie, codeVerifier, authFlowCookieTTL, "/", "", false, true)
+	}
+
+	authURL, err := provider.AuthCodeURL(state, codeVerifier)
+	if err != nil {
+		log.Printf("生成 %s 授权地址失败：%v", provider.Name(), err)
+		ErrorResponse(c, ErrCodeInternalError, "failed to build authorization url")
 		return
 	}
 
-	// 将 state 存储到 cookie 中（用于回调时验证）
-	c.SetCookie("oauth_state", state, 300, "/", "", false, true)
-
-	// 重定向到 GitHub 授权页面
-	authURL := oauthHandler.GetAuthURL(state)
+	c.SetCookie(oauthStateCookie, state, authFlowCookieTTL, "/", "", false, true)
 	c.Redirect(http.StatusTemporaryRedirect, authURL)
 }
 
-// GitHubOAuthCallback GitHub OAuth 回调处理
-func (h *Handlers) GitHubOAuthCallback(c *gin.Context) {
-	// 验证 state 参数（CSRF 防护）
+// LoginCallbackHandler 登录回调（GET /auth/:provider/callback）
+func (h *Handlers) LoginCallbackHandler(c *gin.Context) {
+	provider, ok := auth.GetProvider(c.Param("provider"))
+	if !ok {
+		ErrorResponse(c, ErrCodeInvalidRequest, "unknown login provider")
+		return
+	}
+
+	// 用户取消授权时 IdP 会带回 error 参数
+	if idpErr := c.Query("error"); idpErr != "" {
+		desc := c.Query("error_description")
+		if desc != "" {
+			idpErr += ": " + desc
+		}
+		ErrorResponse(c, ErrCodeNotAuthenticated, "authorization failed: "+idpErr)
+		return
+	}
+
+	// 校验 state（CSRF 防护）
 	state := c.Query("state")
 	if state == "" {
-		ErrorResponse(c, 40001, "missing state parameter")
+		ErrorResponse(c, ErrCodeNotAuthenticated, "missing state parameter")
 		return
 	}
 
-	// 从 cookie 中获取之前存储的 state
-	savedState, err := c.Cookie("oauth_state")
-	if err != nil || savedState != state {
-		ErrorResponse(c, 40001, "invalid state parameter")
+	savedState, err := c.Cookie(oauthStateCookie)
+	if err != nil || savedState == "" || savedState != state {
+		ErrorResponse(c, ErrCodeNotAuthenticated, "invalid state parameter")
+		return
+	}
+	if !strings.HasPrefix(state, provider.Name()+":") {
+		ErrorResponse(c, ErrCodeNotAuthenticated, "state does not match login provider")
 		return
 	}
 
-	// 清除 state cookie
-	c.SetCookie("oauth_state", "", -1, "/", "", false, true)
+	// 中间态 Cookie 一次性使用，立即清除
+	c.SetCookie(oauthStateCookie, "", -1, "/", "", false, true)
 
-	// 从配置中获取 GitHub OAuth 配置
-	cfg, err := config.Load()
-	if err != nil {
-		ErrorResponse(c, 50001, "failed to load config")
-		return
+	codeVerifier := ""
+	if provider.UsesPKCE() {
+		codeVerifier, _ = c.Cookie(pkceVerifierCookie)
+		c.SetCookie(pkceVerifierCookie, "", -1, "/", "", false, true)
 	}
 
-	// 创建 GitHub OAuth 处理器
-	oauthHandler := auth.NewGitHubOAuthHandler(
-		cfg.GitHub.ClientID,
-		cfg.GitHub.ClientSecret,
-		cfg.GitHub.RedirectURI,
-	)
-
-	// 获取授权码
 	code := c.Query("code")
 	if code == "" {
-		ErrorResponse(c, 40001, "missing authorization code")
+		ErrorResponse(c, ErrCodeNotAuthenticated, "missing authorization code")
 		return
 	}
 
-	// 交换授权码获取 token
-	token, err := oauthHandler.ExchangeCode(c.Request.Context(), code)
+	identity, err := provider.Exchange(c.Request.Context(), code, codeVerifier)
 	if err != nil {
-		ErrorResponse(c, 40002, "failed to exchange code: "+err.Error())
+		log.Printf("%s 登录失败：%v", provider.Name(), err)
+		ErrorResponse(c, ErrCodeNotAuthenticated, "failed to exchange authorization code: "+err.Error())
 		return
 	}
 
-	// 获取用户信息
-	githubUser, err := oauthHandler.GetUserInfo(c.Request.Context(), token)
+	user, err := auth.UpsertUser(identity)
 	if err != nil {
-		ErrorResponse(c, 40003, "failed to get user info: "+err.Error())
+		log.Printf("%s 用户落库失败：%v", provider.Name(), err)
+		ErrorResponse(c, ErrCodeInternalError, "failed to create/update user")
 		return
 	}
 
-	// 创建或更新用户
-	user, err := auth.CreateOrUpdateUser(githubUser)
-	if err != nil {
-		ErrorResponse(c, 50001, "failed to create/update user: "+err.Error())
-		return
-	}
+	log.Printf("用户登录成功：id=%d username=%s provider=%s", user.ID, user.Username, provider.Name())
 
 	// 将用户 ID 存储到 cookie 中，用于后续请求的认证
-	c.SetCookie("user_id", strconv.FormatInt(user.ID, 10), 86400*7, "/", "", false, true)
+	c.SetCookie(userIDCookie, strconv.FormatInt(user.ID, 10), userIDCookieTTL, "/", "", false, true)
 
 	// 重定向到首页
 	c.Redirect(http.StatusTemporaryRedirect, "/")

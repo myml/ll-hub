@@ -34,9 +34,12 @@ func newTestManager(t *testing.T) *Manager {
 
 	// 删除版本时会查询用户，先把测试用户写进数据库
 	for i, username := range []string{"alice", "alice2"} {
+		githubID := "gh-" + username
 		user := model.User{
 			ID:       int64(i + 1),
-			GithubID: "gh-" + username,
+			Provider: "github",
+			Subject:  githubID,
+			GithubID: &githubID,
 			Username: username,
 			Nickname: username,
 		}

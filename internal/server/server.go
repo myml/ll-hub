@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/wrj97/linglong-hub/internal/auth"
 	"github.com/wrj97/linglong-hub/internal/config"
 	"github.com/wrj97/linglong-hub/internal/database"
 	"github.com/wrj97/linglong-hub/internal/handlers"
@@ -56,6 +57,11 @@ func New(cfg *config.Config) *Server {
 	// 初始化 OSTree 管理器（每个用户一个仓库，不再有全局父仓库）
 	ostreeManager := ostree.NewManager(cfg.OSTree.ReposBase, cfg.OSTree.CollectionID, signManager)
 
+	// 初始化登录提供方（GitHub / 通用 OIDC）
+	if err := auth.InitProviders(cfg); err != nil {
+		log.Fatalf("Failed to initialize login providers: %v", err)
+	}
+
 	// 初始化 handlers
 	h := handlers.New(ostreeManager, signManager, cfg.Upload.TempDir, cfg.Upload.MaxSize)
 
@@ -101,9 +107,11 @@ func (s *Server) setupRoutes() {
 	api := s.r.Group("/api")
 	{
 		// 认证路由
-		auth := api.Group("/auth")
+		authAPI := api.Group("/auth")
 		{
-			auth.POST("/logout", s.h.Logout)
+			// 已启用的登录方式（公开，前端据此渲染登录按钮）
+			authAPI.GET("/providers", s.h.AuthProvidersHandler)
+			authAPI.POST("/logout", s.h.Logout)
 		}
 
 		// 用户路由（需要认证）
@@ -167,9 +175,9 @@ func (s *Server) setupRoutes() {
 		}
 	}
 
-	// OAuth 路由
-	s.r.GET("/auth/github", s.h.GitHubOAuth)
-	s.r.GET("/auth/github/callback", s.h.GitHubOAuthCallback)
+	// 登录路由：{provider} 由已注册的提供方决定（github / oidc）
+	s.r.GET("/auth/:provider", s.h.LoginHandler)
+	s.r.GET("/auth/:provider/callback", s.h.LoginCallbackHandler)
 
 	// OSTree 仓库静态文件访问（启用目录列表）
 	s.r.StaticFS("/repos", http.Dir(s.cfg.OSTree.ReposBase))
