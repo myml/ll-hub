@@ -124,10 +124,17 @@ func (h *Handlers) SearchApps(c *gin.Context) {
 
 // GetApp 获取应用详情
 func (h *Handlers) GetApp(c *gin.Context) {
-	appID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	// 支持数字 ID 与 id_str（方便分享链接使用 com.example.app 这样的稳定标识）
+	idParam := c.Param("id")
+	query := database.DB.Preload("User")
+	if appID, err := strconv.ParseInt(idParam, 10, 64); err == nil {
+		query = query.Where("id = ?", appID)
+	} else {
+		query = query.Where("id_str = ?", idParam)
+	}
 
 	var app model.Application
-	if err := database.DB.Preload("User").First(&app, appID).Error; err != nil {
+	if err := query.First(&app).Error; err != nil {
 		ErrorResponse(c, 30001, "app not found")
 		return
 	}

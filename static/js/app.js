@@ -367,12 +367,41 @@ function showInstallModal(app) {
     installCmd.textContent = `ll-cli install ${app.id_str}`;
 
     modal.style.display = 'flex';
+    setAppUrlParam(app.id_str);
+}
+
+// 把当前应用写进地址栏，方便直接复制 URL 分享（?app=com.example.app）
+function setAppUrlParam(idStr) {
+    const url = new URL(window.location.href);
+    if (idStr) {
+        url.searchParams.set('app', idStr);
+    } else {
+        url.searchParams.delete('app');
+    }
+    history.replaceState(null, '', url);
+}
+
+// 打开分享链接里指定的应用（?app=com.example.app）
+async function openAppFromUrl() {
+    const idStr = new URLSearchParams(window.location.search).get('app');
+    if (!idStr) {
+        return;
+    }
+    try {
+        const data = await apiRequest(`/api/apps/${encodeURIComponent(idStr)}`);
+        if (data && data.data) {
+            showInstallModal(data.data);
+        }
+    } catch (err) {
+        console.warn('分享链接里的应用不存在:', idStr, err);
+    }
 }
 
 // 关闭安装对话框
 function closeInstallModal() {
     const modal = document.getElementById('install-modal');
     modal.style.display = 'none';
+    setAppUrlParam(null);
 }
 
 // 降级复制：Clipboard API 不可用时（http 非安全上下文、旧浏览器）走 execCommand
@@ -540,6 +569,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (isHomePage) {
         loadApps();
+        openAppFromUrl();
     }
 
     // 填充页面内的登录按钮占位容器（如“请先登录”提示框）
