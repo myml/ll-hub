@@ -102,6 +102,16 @@ body {
     outline: none;
 }
 
+/* 透明"桥"：把悬浮响应区延伸到悬浮框上沿，鼠标慢慢下移经过 8px 间隙时不会丢失 hover */
+.user-chip::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 8px;
+}
+
 .user-tooltip {
     position: absolute;
     top: calc(100% + 8px);
@@ -123,7 +133,8 @@ body {
     user-select: text;
     opacity: 0;
     visibility: hidden;
-    transition: opacity 0.15s ease;
+    /* 隐藏延迟 0.2s，给鼠标留出从头像移到悬浮框的时间 */
+    transition: opacity 0.15s ease 0.2s, visibility 0.15s ease 0.2s;
     pointer-events: none;
     z-index: 1000;
 }
@@ -133,6 +144,8 @@ body {
     opacity: 1;
     visibility: visible;
     pointer-events: auto;
+    /* 出现时不延迟 */
+    transition-delay: 0s;
 }
 
 .user-tooltip-row {
