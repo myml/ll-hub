@@ -286,22 +286,60 @@ function closeInstallModal() {
     modal.style.display = 'none';
 }
 
-// 复制到剪贴板
-function copyToClipboard(elementId) {
-    const element = document.getElementById(elementId);
-    const text = element.textContent;
+// 降级复制：Clipboard API 不可用时（http 非安全上下文、旧浏览器）走 execCommand
+function fallbackCopyText(text) {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-1000px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    let ok = false;
+    try {
+        ok = document.execCommand('copy');
+    } finally {
+        document.body.removeChild(textarea);
+    }
+    if (!ok) {
+        throw new Error('execCommand copy failed');
+    }
+}
 
-    navigator.clipboard.writeText(text).then(() => {
-        const btn = event.target;
+// 复制到剪贴板（event 由调用方传入，不要依赖已废弃的全局 event）
+async function copyToClipboard(elementId, event) {
+    const element = document.getElementById(elementId);
+    if (!element) {
+        console.error('复制失败: 找不到元素', elementId);
+        return;
+    }
+    const text = element.textContent;
+    // currentTarget 是绑定事件的按钮本身；调用方没传 event 时只是不改变按钮文案
+    const btn = (event && event.currentTarget) || null;
+
+    const markCopied = () => {
+        if (!btn) {
+            return;
+        }
         const originalText = btn.textContent;
         btn.textContent = '已复制';
         setTimeout(() => {
             btn.textContent = originalText;
         }, 2000);
-    }).catch(err => {
+    };
+
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            fallbackCopyText(text);
+        }
+        markCopied();
+    } catch (err) {
         console.error('复制失败:', err);
         alert('复制失败，请手动复制');
-    });
+    }
 }
 
 // 点击模态框外部关闭
