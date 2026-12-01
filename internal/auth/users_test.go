@@ -160,6 +160,41 @@ func TestUpsertUserUsernameConflict(t *testing.T) {
 	}
 }
 
+// TestUpsertUserUsernameConflictAcrossProviders 不同登录方式重名时同样加后缀，账号彼此独立
+// 决策：用户名冲突一律加数字后缀（GitHub alice / OIDC alice → alice、alice1）
+func TestUpsertUserUsernameConflictAcrossProviders(t *testing.T) {
+	initTestDB(t)
+
+	githubUser, err := UpsertUser(&Identity{Provider: githubProviderName, Subject: "12345", Username: "alice"})
+	if err != nil {
+		t.Fatalf("创建 GitHub 用户失败: %v", err)
+	}
+	if githubUser.Username != "alice" || githubUser.Provider != githubProviderName {
+		t.Fatalf("GitHub 用户应占用 alice，实际 %q/%q", githubUser.Username, githubUser.Provider)
+	}
+
+	oidcIdentity := &Identity{Provider: "oidc", Subject: "sub-gitlab-1", Username: "alice"}
+	oidcUser, err := UpsertUser(oidcIdentity)
+	if err != nil {
+		t.Fatalf("创建 OIDC 同名用户失败: %v", err)
+	}
+	if oidcUser.Username != "alice1" {
+		t.Fatalf("OIDC 同名用户应变为 alice1，实际 %q", oidcUser.Username)
+	}
+	if oidcUser.ID == githubUser.ID {
+		t.Fatal("不同提供方的同名用户不应映射到同一账号")
+	}
+
+	// 同一身份再次登录必须复用 alice1，不能继续漂移成 alice2
+	again, err := UpsertUser(oidcIdentity)
+	if err != nil {
+		t.Fatalf("OIDC 用户二次登录失败: %v", err)
+	}
+	if again.ID != oidcUser.ID || again.Username != "alice1" {
+		t.Fatalf("二次登录应复用同一账号 alice1，实际 id=%d username=%q", again.ID, again.Username)
+	}
+}
+
 // TestUpsertUserRejectsInvalidIdentity 非法身份直接报错
 func TestUpsertUserRejectsInvalidIdentity(t *testing.T) {
 	initTestDB(t)
