@@ -1,12 +1,19 @@
 开发一个类似docker hub系统，开发者可以登录后上传玲珑应用的tar文件，应用会在首页展示并可以筛选搜索。
 
-后端使用go+gin+gorm/gen，接口包含：oauth2登录相关、应用上传（允许多版本共存）、应用删除（单次删除某个版本），token管理。
+后端使用go+gin+gorm/gen，接口包含：oauth2/oidc登录相关、应用上传（允许多版本共存）、应用删除（单次删除某个版本），token管理。
 
 前端不使用任何框架，页面包含：应用上传、token管理、我的应用。
 
 ## 登录
 
-支持使用github oauth2登录，首次登录为用户设置和github相同的用户名和昵称，用户名作为唯一ID，如果用户更改了github的用户名，本系统不会跟随更改，如果不同的github账户的用户名重复，需要报错。
+支持两种登录方式，由部署方通过环境变量配置，至少需要启用一种，否则服务启动失败并提示需要设置哪些变量：
+
+- GitHub OAuth2（可选）：向后兼容，未显式设置 `GITHUB_ENABLED` 时，只要 `GITHUB_CLIENT_ID` 非空就视为启用；
+- 通用 OIDC（可选，默认关闭）：一套配置即可接入 GitLab、Keycloak、Dex、Authentik、Google、Azure AD 等，通过 issuer 的 `/.well-known/openid-configuration` 做发现，校验 id_token 签名后再按需调用 userinfo 补齐用户组。
+
+登录路由统一为 `/auth/{provider}` 与 `/auth/{provider}/callback`（provider 为 `github` 或 `oidc`），另有公开接口 `GET /api/auth/providers` 返回已启用的登录方式，供前端渲染登录按钮。GitHub 没有 OIDC 的 id_token，因此走 OAuth2 授权码流程并调用 `https://api.github.com/user` 获取用户信息；OIDC 走发现文档 + id_token 验签 + userinfo 补全。
+
+首次登录时为用户设置用户名和昵称（GitHub 取 GitHub 用户名，OIDC 取 IdP 的 `preferred_username` 等）；用户名作为唯一ID，创建后不再跟随提供方改名，与其他用户重名时自动加数字后缀（如 `alice1`）；昵称、头像、邮箱在每次登录时按 IdP 最新值更新。用户与外部身份通过 `(provider, subject)` 唯一绑定：`subject` 为提供方内稳定的用户 ID（OIDC 的 `sub`、GitHub 的数字 ID），同一身份只能对应一个用户。
 
 ## 仓库
 

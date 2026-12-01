@@ -4,11 +4,12 @@
 
 ### 1.1 项目简介
 
-Linglong Hub 是一个类似于 Docker Hub 的玲珑应用分发平台，允许开发者登录后上传玲珑应用的 tar 文件，应用会在首页展示并支持筛选搜索。系统支持多版本应用管理，提供 OAuth2 登录认证和 Token 管理功能。
+Linglong Hub 是一个类似于 Docker Hub 的玲珑应用分发平台，允许开发者登录后上传玲珑应用的 tar 文件，应用会在首页展示并支持筛选搜索。系统支持多版本应用管理，提供可插拔的登录认证（GitHub OAuth2 与通用 OIDC 均可选）和 Token 管理功能。
 
 ### 1.2 核心特性
 
-- **用户认证**：支持 GitHub OAuth2 登录
+- **用户认证**：支持 GitHub OAuth2 与通用 OIDC 两种登录方式，均按需启用（至少启用一种）
+- **身份提供方**：GitHub、GitLab、Keycloak、Dex、Authentik、Google、Azure AD 等 OIDC 兼容 IdP
 - **应用管理**：支持应用上传、删除、多版本共存
 - **应用展示**：首页展示所有应用，支持筛选和搜索
 - **Token 管理**：为 CI/CD 流程提供自动化操作支持
@@ -28,7 +29,8 @@ Linglong Hub 是一个类似于 Docker Hub 的玲珑应用分发平台，允许�
 | 代码生成 | GORM/gen | v0.4+ |
 | 数据库 | PostgreSQL | 15+ |
 | 认证 | JWT (JSON Web Token) | - |
-| OAuth2 | go-oauth2/oauth2 | v4.13+ |
+| OAuth2 | golang.org/x/oauth2 | v0.36+ |
+| OIDC | OpenID Connect Core 1.0（discovery + id_token 验签）| - |
 | 存储 | ostree | - |
 
 ### 2.2 前端技术栈
@@ -106,8 +108,9 @@ Linglong Hub 是一个类似于 Docker Hub 的玲珑应用分发平台，允许�
 ┌───────────────────────────────────────────────────────────────────┐
 │                       外部服务集成                                  │
 │  ┌─────────────────┐  ┌─────────────────┐                         │
-│  │  GitHub OAuth   │  │  GitHub API     │                         │
-│  │                 │  │                 │                         │
+│  │  GitHub OAuth   │  │   OIDC IdP      │                         │
+│  │  + GitHub API   │  │ GitLab/Keycloak │                         │
+│  │                 │  │ Dex/Google/AAD  │                         │
 │  └─────────────────┘  └─────────────────┘                         │
 └───────────────────────────────────────────────────────────────────┘
 ```
@@ -142,61 +145,114 @@ Linglong Hub 是一个类似于 Docker Hub 的玲珑应用分发平台，允许�
 ### 4.1 认证模块 (Auth Module)
 
 #### 功能职责
-- GitHub OAuth2 登录流程
-- JWT Token 生成与验证
-- 用户信息管理
-- 会话管理
+- 可插拔的登录提供方：GitHub OAuth2 与通用 OIDC，按环境变量按需启用
+- 统一的登录/回调路由，以及 state、PKCE 校验
+- 外部身份 → 本地用户的映射（`(provider, subject)` 唯一）
+- JWT Token 生成与验证、用户信息管理与会话管理
+
+#### 登录提供方抽象（Provider 接口）
+
+两种登录方式对外暴露同一套 `Provider` 接口，handler 只依赖接口、不关心具体实现。GitHub 没有 OIDC 的 id_token 与 discovery，因此单独实现；通用 OIDC 一套实现即可覆盖 GitLab、Keycloak、Dex、Authentik、Google、Azure AD 等。
+
+```go
+// internal/auth/provider.go
+type Identity struct {
+    Provider  string   // 提供方标识：github / oidc，同时用于 /auth/{provider} 路由与 users.provider
+    Subject   string   // 提供方内稳定用户 ID：OIDC 的 sub、GitHub 的数字 ID
+    Username  string   // 建议用户名（入库冲突时自动加后缀）
+    Nickname  string
+    AvatarURL string
+    Email     string
+    Groups    []string // 用户组，仅 OIDC 可能有
+}
+
+type Provider interface {
+    Name() string          // provider 标识，用于路由与 users.provider
+    DisplayName() string   // 登录按钮文案
+    UsesPKCE() bool
+    AuthCodeURL(state, codeVerifier string) (string, error)
+    Exchange(ctx context.Context, code, codeVerifier string) (*Identity, error)
+}
+```
+
+- `InitProviders(cfg)` 在启动时按配置注册已启用的 provider，注册表按名称排序；没有任何可用 provider 时启动失败并提示需要设置哪些变量。
+- OIDC 的 discovery 与 JWKS 在首次登录时才拉取并缓存，避免 IdP 短暂不可用导致服务无法启动。
+- state 校验、PKCE verifier 存取、用户落库、登录态 Cookie 下发都由 handler 统一处理，Provider 只负责「生成授权地址」和「授权码换身份」。
 
 #### 核心接口
 
 | 接口 | 方法 | 路径 | 描述 |
 |------|------|------|------|
-| OAuth 授权重定向 | GET | `/auth/github` | 重定向到 GitHub OAuth 授权页 |
-| OAuth 回调处理 | GET | `/auth/github/callback` | 处理 GitHub 回调，完成登录 |
+| 获取启用的登录方式 | GET | `/api/auth/providers` | 公开接口，返回已启用的 provider 与按钮文案 |
+| 登录授权重定向 | GET | `/auth/{provider}` | 重定向到对应 IdP 授权页，`provider` 为 `github` 或 `oidc` |
+| 登录回调 | GET | `/auth/{provider}/callback` | 校验 state、用 code 换身份、创建/更新用户并写入登录态 Cookie |
 | 用户信息获取 | GET | `/api/user/info` | 获取当前登录用户信息 |
 | 登出 | POST | `/api/auth/logout` | 用户登出，清除 Token |
 
-#### GitHub OAuth2 登录流程
+#### 统一登录流程（不区分 provider）
 
 ```
-用户                    前端页面                 后端服务                GitHub
- │                       │                        │                      │
- │  1.点击登录           │                        │                      │
- ├─────────────────────>│                        │                      │
- │                       │                        │                      │
- │                       │  2.请求OAuth URL       │                      │
- │                       ├──────────────────────>│                      │
- │                       │                        │                      │
- │                       │                        │  3.重定向到授权页    │
- │                       │                        ├────────────────────>│
- │                       │                        │                      │
- │  4.授权成功           │                        │                      │
- ├<─────────────────────┼<───────────────────────┼<─────────────────────┤
- │                       │                        │                      │
- │  5.携带 code 回调     │                        │                      │
- ├─────────────────────>│                        │                      │
- │                       │                        │                      │
- │                       │  6.发送 code           │                      │
- │                       ├──────────────────────>│                      │
- │                       │                        │                      │
- │                       │                        │  7.用 code 换token   │
- │                       │                        ├────────────────────>│
- │                       │                        │                      │
- │                       │                        │  8.获取用户信息      │
- │                       │                        ├────────────────────>│
- │                       │                        │                      │
- │                       │  9.返回 JWT Token      │                      │
- │                       ├<──────────────────────┤                      │
- │                       │                        │                      │
- │  10.存储 Token         │                        │                      │
- ├<─────────────────────┤                        │                      │
+用户            浏览器                  后端服务                    IdP
+ │ 1.点击登录      │                        │                        │
+ ├───────────────>│                        │                        │
+ │                │ 2.GET /auth/{provider} │                        │
+ │                ├───────────────────────>│                        │
+ │                │                        │ 3.生成 state(+PKCE)    │
+ │                │                        │ 4.302 重定向到授权页    │
+ │                │<───────────────────────┤                        │
+ │  5.在 IdP 授权   │                        │                        │
+ ├────────────────┼────────────────────────┼───────────────────────>│
+ │                │                        │                        │
+ │                │ 6.302 /auth/{provider}/callback?code=&state=     │
+ │                │<───────────────────────┼────────────────────────┤
+ │                │ 7.GET 回调              │                        │
+ │                ├───────────────────────>│                        │
+ │                │                        │ 8.校验 state 与 PKCE   │
+ │                │                        │ 9.code → Identity      │
+ │                │                        │ 10.(provider,subject)  │
+ │                │                        │   → 创建/更新用户       │
+ │                │ 11.写入登录态 Cookie    │                        │
+ │                │<───────────────────────┤                        │
 ```
 
-#### 用户名处理规则
-- 首次登录时，使用 GitHub 用户名作为系统用户名
-- 用户名作为唯一标识符
-- GitHub 用户名变更不影响系统用户名
-- 不同 GitHub 账户的用户名重复时，返回错误提示
+#### GitHub（OAuth 2.0）流程差异
+
+GitHub 只实现 OAuth 2.0，没有 id_token 与 discovery，因此：
+
+- scope 固定为 `user:email`，授权端点固定为 `https://github.com/login/oauth/authorize`
+- 授权码换 access token 后调用 `GET https://api.github.com/user` 获取用户信息，数字 `id` 作为 `subject`
+- 邮箱通过 `GET https://api.github.com/user/emails` 取 `primary=true` 的邮箱，拿不到时允许为空
+- 不使用 PKCE（`UsesPKCE()` 返回 false）
+- 没有用户组信息，`groups` 恒为空
+
+#### 通用 OIDC 流程差异
+
+- 用 `OIDC_ISSUER` 请求 `<issuer>/.well-known/openid-configuration` 做 discovery，动态获得授权、token、userinfo、JWKS 端点
+- 授权码换 token 后校验 id_token 签名（JWKS）以及 issuer、audience（client_id）、有效期，`sub` 作为 `subject`
+- `OIDC_USE_USERINFO=true`（默认）时调用 userinfo 端点补全 claim（GitLab 的 groups 通常只在 userinfo 返回）；拉取失败只记日志，不影响登录
+- 用户组取自 `OIDC_GROUPS_CLAIM`（默认 `groups`）
+- `OIDC_PKCE=true`（默认）时使用 S256 PKCE
+- 用户名优先取 `preferred_username`，依次回退到 `nickname`、`name`、`email`；昵称依次取 `name`、`preferred_username`、`nickname`；头像取 `picture`
+
+#### 两种 Provider 差异对比
+
+| 对比项 | GitHub | 通用 OIDC |
+|--------|--------|-----------|
+| 协议 | OAuth 2.0（无 id_token / discovery） | OpenID Connect 1.0 |
+| 端点来源 | 代码内置 github.com 端点 | `<issuer>/.well-known/openid-configuration` |
+| 身份来源 | `GET /user`，数字 `id` 作 subject | id_token 的 `sub` + claims，userinfo 补全 |
+| 令牌校验 | 无 id_token，依靠 API 调用鉴权 | JWKS 验签 + issuer/audience/exp 校验 |
+| 用户组 | 不支持 | `OIDC_GROUPS_CLAIM`（默认 groups） |
+| PKCE | 不使用 | 默认启用（S256） |
+| 按钮文案 | 固定 GitHub | `OIDC_DISPLAY_NAME`，默认 OIDC |
+| 邮箱 | `/user/emails` 主邮箱，可为空 | id_token/userinfo 的 `email`，可为空 |
+
+#### 用户名与身份处理规则
+
+- 外部身份用 `(provider, subject)` 唯一绑定本地用户：同一 IdP 账号重复登录始终映射到同一用户，不同 IdP 的同名账号互不影响
+- 首次登录创建用户：用户名由 IdP 信息推导（GitHub login、OIDC `preferred_username` 等），只保留字母数字和下划线，长度上限 64；与已有用户名冲突时自动加数字后缀（`alice` → `alice1`），不返回错误
+- 用户名创建后固定，用户在 IdP 侧改名不会影响系统用户名；昵称、头像、邮箱在每次登录时按 IdP 最新值更新
+- 升级前的历史用户只有 `github_id`，GitHub 登录时会按 `github_id` 自动认领并回填 `provider=github`、`subject=github_id`
 
 ---
 
@@ -347,32 +403,34 @@ main/org.deepin.base/23.1.0.3/x86_64/binary
 ### 5.1 ER 图
 
 ```
-┌─────────────────┐       ┌─────────────────┐       ┌─────────────────┐
-│     users       │       │  applications   │       │   app_versions  │
-├─────────────────┤       ├─────────────────┤       ├─────────────────┤
-│ id (PK)         │◄──────│ id (PK)         │◄──────│ id (PK)         │
-│ github_id       │       │ user_id (FK)    │       │ app_id (FK)     │
-│ username        │       │ name            │       │ version         │
-│ nickname        │       │ id_str          │       │ channel         │
-│ avatar_url      │       │ description     │       │ arch            │
-│ created_at      │       │ kind            │       │ module          │
-│ updated_at      │       │ base            │       │ commit_id       │
-└─────────────────┘       │ created_at      │       │ size            │
-                          │ updated_at      │       │ created_at      │
-                          └─────────────────┘       │ uploaded_at     │
-                                                    └─────────────────┘
-┌─────────────────┐
-│   tokens        │       ┌─────────────────┐
-├─────────────────┤       │ user_sessions   │
-│ id (PK)         │       ├─────────────────┤
-│ user_id (FK)    │       │ id (PK)         │
-│ token_hash      │       │ user_id (FK)    │
-│ name            │       │ jwt_token       │
-│ scopes          │       │ expires_at      │
-│ expires_at      │       │ created_at      │
-│ last_used_at    │       │ last_used_at    │
-│ created_at      │       │                 │
-└─────────────────┘       └─────────────────┘
+┌────────────────────────┐  ┌──────────────────┐  ┌──────────────────┐
+│         users          │  │   applications   │  │   app_versions   │
+├────────────────────────┤  ├──────────────────┤  ├──────────────────┤
+│ id (PK)                │◄─│ id (PK)          │◄─│ id (PK)          │
+│ provider               │  │ user_id (FK)     │  │ app_id (FK)      │
+│ subject                │  │ name             │  │ version          │
+│ github_id (legacy)     │  │ id_str           │  │ channel          │
+│ username               │  │ description      │  │ arch             │
+│ nickname               │  │ kind             │  │ module           │
+│ avatar_url             │  │ base             │  │ commit_id        │
+│ email                  │  │ created_at       │  │ size             │
+│ created_at             │  │ updated_at       │  │ created_at       │
+│ updated_at             │  │                  │  │ uploaded_at      │
+└────────────────────────┘  └──────────────────┘  └──────────────────┘
+      UNIQUE (provider, subject)
+
+┌──────────────────┐        ┌──────────────────┐
+│      tokens      │        │  user_sessions   │
+├──────────────────┤        ├──────────────────┤
+│ id (PK)          │        │ id (PK)          │
+│ user_id (FK)     │        │ user_id (FK)     │
+│ token_hash       │        │ jwt_token        │
+│ name             │        │ expires_at       │
+│ scopes           │        │ created_at       │
+│ expires_at       │        │ last_used_at     │
+│ last_used_at     │        │                  │
+│ created_at       │        │                  │
+└──────────────────┘        └──────────────────┘
 ```
 
 ### 5.2 表结构定义
@@ -384,12 +442,30 @@ main/org.deepin.base/23.1.0.3/x86_64/binary
 | 字段名 | 类型 | 约束 | 描述 |
 |--------|------|------|------|
 | id | BIGINT | PRIMARY KEY, AUTO_INCREMENT | 用户唯一标识 |
-| github_id | VARCHAR(64) | UNIQUE, NOT NULL | GitHub 用户 ID |
+| provider | VARCHAR(32) | NOT NULL, DEFAULT '', INDEX | 身份提供方（`github` / `oidc`）|
+| subject | VARCHAR(255) | NOT NULL, DEFAULT '', INDEX | 提供方内稳定用户 ID（OIDC 的 `sub`、GitHub 的数字 ID）|
+| github_id | VARCHAR(64) | UNIQUE, NULL | 历史字段，仅 GitHub 用户维护，兼容升级前的旧数据 |
 | username | VARCHAR(64) | UNIQUE, NOT NULL, INDEX | 用户名（唯一标识） |
 | nickname | VARCHAR(128) | NOT NULL | 昵称 |
 | avatar_url | VARCHAR(512) | NULL | 头像 URL |
+| email | VARCHAR(255) | NULL | 邮箱（来自 GitHub 主邮箱或 OIDC claim，可为空）|
+| groups | TEXT | NOT NULL, DEFAULT '' | OIDC 用户组，JSON 数组字符串（如 `["ll-hub-devs"]`），每次登录按 `OIDC_GROUPS_CLAIM` 刷新；GitHub 用户为空 |
 | created_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP ON UPDATE | 更新时间 |
+
+**索引：**
+- `uk_users_provider_subject`: UNIQUE `(provider, subject)`，同一外部身份只能绑定一个用户
+- `idx_users_username`: UNIQUE `(username)`
+- `idx_users_github_id`: UNIQUE `(github_id)`，允许 NULL（OIDC 用户不写该字段）
+- `idx_users_provider`、`idx_users_subject`: 单列索引，辅助按身份查询
+
+**迁移（启动时自动执行）：**
+1. `provider` 为空的回填为 `github`（升级前的用户必然来自 GitHub OAuth）
+2. `subject` 为空的用 `github_id` 回填
+3. 仍为空（例如手工插入的数据）用 `legacy-<id>` 兜底，保证唯一索引可建
+4. 创建 `(provider, subject)` 唯一索引
+
+旧用户首次用 GitHub 登录时，会按 `github_id` 自动认领并补齐 `provider`/`subject`，不需要手工迁移数据；`github_id` 仅作为历史字段继续为 GitHub 用户维护。
 
 #### 5.2.2 applications 表
 
@@ -509,6 +585,8 @@ db.AutoMigrate(
 }
 ```
 
+> 实现说明：当前后端统一以 HTTP `200` 返回业务结果，成功时 `code` 为 `200`（下文 6.2 各接口示例即按实现书写），错误信息字段名为 `msg`；早期设计稿中的 `code: 0` / `message` 写法保留在未改写的章节中。
+
 #### 6.1.3 HTTP 状态码
 
 | 状态码 | 描述 |
@@ -532,7 +610,7 @@ db.AutoMigrate(
 | 10001 | 参数验证失败 |
 | 20001 | 用户不存在 |
 | 20002 | 用户名已存在 |
-| 20003 | OAuth 授权失败 |
+| 20003 | OAuth2 / OIDC 授权失败 |
 | 30001 | 应用不存在 |
 | 30002 | 应用版本不存在 |
 | 30003 | 应用已存在 |
@@ -545,59 +623,107 @@ db.AutoMigrate(
 
 ### 6.2 认证相关接口
 
-#### 6.2.1 GitHub OAuth2 授权
+#### 6.2.1 获取启用的登录方式
 
 **请求**
 ```
-GET /auth/github
+GET /api/auth/providers
 ```
 
-**响应** - 重定向到 GitHub OAuth 授权页
+公开接口，无需鉴权。前端据此动态渲染登录按钮，新增/关闭提供方时前端无需改动。
+
+**响应**
+```json
+{
+  "code": 200,
+  "msg": "success",
+  "data": {
+    "providers": [
+      {
+        "name": "github",
+        "display_name": "GitHub",
+        "login_url": "/auth/github"
+      },
+      {
+        "name": "oidc",
+        "display_name": "GitLab",
+        "login_url": "/auth/oidc"
+      }
+    ]
+  }
+}
+```
+
+`providers` 按 `name` 排序；`display_name` 对 GitHub 固定为 `GitHub`，对 OIDC 取 `OIDC_DISPLAY_NAME`（默认 `OIDC`）。
 
 ---
 
-#### 6.2.2 GitHub OAuth2 回调
+#### 6.2.2 登录授权重定向（GitHub / OIDC 通用）
 
 **请求**
 ```
-GET /auth/github/callback?code={code}&state={state}
+GET /auth/{provider}
 ```
 
-**响应** - 重定向到前端页面并携带 Token
+`provider` 取 `github` 或 `oidc`；未启用或未知的 provider 返回错误码 `10001`（`unknown login provider`），IdP 发现/授权地址构造失败返回 `50001`。
 
-```
-Status: 302 Found
-Location: https://frontend.example.com/auth/callback?token={jwt_token}
-```
+**响应** - `307 Temporary Redirect` 到对应 IdP 的授权页
+
+处理逻辑：
+1. 生成随机 `state`，并加上 `<provider>:` 前缀后写入 HttpOnly Cookie（5 分钟有效），防止一个提供方签发的 state 被另一个提供方复用
+2. `provider.UsesPKCE()` 为真（OIDC 默认）时生成 PKCE `code_verifier` 写入 HttpOnly Cookie
+3. 拼出授权地址并 307 跳转
 
 ---
 
-#### 6.2.3 获取当前用户信息
+#### 6.2.3 登录回调（GitHub / OIDC 通用）
+
+**请求**
+```
+GET /auth/{provider}/callback?code={code}&state={state}
+```
+
+**处理逻辑：**
+1. IdP 返回 `error`（用户取消授权等）时，返回错误码 `40001` 并携带 `error_description`
+2. 校验 `state` 与 Cookie 中保存值一致、且前缀与 provider 匹配，否则 `40001`
+3. 用 `code`（OIDC 另带 PKCE verifier）换取外部身份 `Identity`：GitHub 调用 `/user` 与 `/user/emails`，OIDC 校验 id_token 并可选调用 userinfo
+4. 按 `(provider, subject)` 创建或更新用户（用户名冲突时自动加后缀）
+5. 清除中间态 Cookie，写入登录态 Cookie，`307` 重定向到首页 `/`
+
+**响应** - 成功时 `307` 重定向到 `/` 并写入 `user_id` 登录态 Cookie；失败时返回统一错误 JSON：`40001`（授权失败 / state 不合法 / 换取身份失败）或 `50001`（用户落库失败）。
+
+---
+
+#### 6.2.4 获取当前用户信息
 
 **请求**
 ```
 GET /api/user/info
-Authorization: Bearer {jwt_token}
+Cookie: user_id={id}           # 浏览器登录态
+Authorization: Bearer {token} # 或 API Token（/api/tokens 创建）
 ```
 
 **响应**
 ```json
 {
-  "code": 0,
-  "message": "success",
+  "code": 200,
+  "msg": "success",
   "data": {
     "id": 1,
     "username": "alice",
     "nickname": "Alice Developer",
     "avatar_url": "https://github.com/alice.png",
+    "provider": "github",
     "created_at": "2024-01-01T00:00:00Z"
   }
 }
 ```
 
+`provider` 表示该用户绑定的登录方式（`github` / `oidc`）。
+
 ---
 
-#### 6.2.4 登出
+#### 6.2.5 登出
 
 **请求**
 ```
@@ -1014,28 +1140,25 @@ objects/<哈希前2位>/<哈希>.filez
 
 ### 8.1 认证与授权
 
-#### 8.1.1 JWT Token
+#### 8.1.1 登录态 Cookie 与 Token 鉴权
 
 **用途**
 - 用户登录后的会话认证
 - API 请求的身份验证
 
-**结构**
-```json
-{
-  "iss": "linglong-hub",
-  "sub": "user_id",
-  "username": "alice",
-  "exp": 1704067200,
-  "iat": 1703980800,
-  "jti": "unique_token_id"
-}
-```
+**当前实现**（`handlers.AuthMiddleware`）：
 
-**配置**
-- 签名算法：HS256
-- 过期时间：24 小时（可配置）
-- 存储方式：HttpOnly Cookie
+| 凭据 | 来源 | 说明 |
+|------|------|------|
+| `user_id` Cookie | 登录回调成功后写入 | HttpOnly、`SameSite` 默认、有效期 7 天、每次请求回查用户是否存在（不存在则清除 Cookie） |
+| `Authorization: Bearer <token>` | `/api/tokens` 创建 | API Token，用于 ll-builder / ll-cli 等非浏览器客户端 |
+| `X-Token: <token>` | 同上 | Token 的 header 别名 |
+
+三种方式按上述顺序依次尝试，任一命中即通过认证。
+
+**注意**
+- 早期设计稿里的 JWT 会话（HS256 + 24 小时过期）目前未实现，`JWT_SECRET` 也未使用；登录态就是上面这张表。
+- 若要改成 JWT / 服务端 Session，只需替换 `AuthMiddleware` 的凭据解析与登录回调里的 Cookie 写入，不影响 `/auth/{provider}` 与 provider 抽象。
 
 #### 8.1.2 API Token
 
@@ -1049,10 +1172,12 @@ llh_token_{random_64_chars}
 ```
 
 **安全措施**
-- 存储时使用 SHA-256 哈希
 - 支持设置过期时间
 - 支持权限范围限制
 - 每次使用更新 last_used_at
+
+> 待改进：当前 `token_hash` 字段实际存储的是 Token 明文（`internal/auth/oauth2.go` 中已标注 TODO），
+> 设计目标是用 SHA-256 哈希存储；改造需要同时迁移已有 Token，暂未在本次登录改造中处理。
 
 #### 8.1.3 权限模型
 
@@ -1125,8 +1250,10 @@ Token 权限（可配置）
 
 | 数据类型 | 存储方式 |
 |----------|----------|
-| 密码 | 不存储（使用 OAuth2）|
-| GitHub Access Token | 加密存储（可选）|
+| 密码 | 不存储（使用 OAuth2 / OIDC 外部认证）|
+| GitHub Access Token | 只在登录流程内使用，不落库 |
+| OIDC id_token / access token | 只在登录流程内使用，不落库 |
+| GitHub / OIDC Client Secret | 环境变量存储，禁止写入仓库 |
 | API Token | SHA-256 哈希存储 |
 | JWT Secret | 环境变量存储 |
 
@@ -1493,7 +1620,7 @@ server {
         proxy_read_timeout 300s;
     }
 
-    # OAuth 回调
+    # OAuth / OIDC 回调
     location /auth/ {
         proxy_pass http://linglong_hub;
         proxy_set_header Host $host;
@@ -1528,8 +1655,22 @@ services:
     environment:
       - DATABASE_URL=postgres://user:password@postgres:5432/linglonghub
       - JWT_SECRET=your-secret-key
-      - GITHUB_CLIENT_ID=your-client-id
-      - GITHUB_CLIENT_SECRET=your-client-secret
+      # GitHub 登录（可选）：未设置 GITHUB_ENABLED 时，GITHUB_CLIENT_ID 非空即启用
+      - GITHUB_ENABLED=${GITHUB_ENABLED:-}
+      - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-}
+      - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
+      - GITHUB_REDIRECT_URI=${GITHUB_REDIRECT_URI:-http://localhost:8080/auth/github/callback}
+      # 通用 OIDC 登录（可选）
+      - OIDC_ENABLED=${OIDC_ENABLED:-false}
+      - OIDC_ISSUER=${OIDC_ISSUER:-}
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
+      - OIDC_REDIRECT_URI=${OIDC_REDIRECT_URI:-http://localhost:8080/auth/oidc/callback}
+      - OIDC_DISPLAY_NAME=${OIDC_DISPLAY_NAME:-OIDC}
+      - OIDC_SCOPES=${OIDC_SCOPES:-openid,profile,email}
+      - OIDC_GROUPS_CLAIM=${OIDC_GROUPS_CLAIM:-groups}
+      - OIDC_PKCE=${OIDC_PKCE:-true}
+      - OIDC_USE_USERINFO=${OIDC_USE_USERINFO:-true}
       - OSTREE_REPOS_BASE=/data/repos
     volumes:
       - ./data:/data
@@ -1568,16 +1709,39 @@ volumes:
 
 ### 10.4 环境变量配置
 
+#### 10.4.1 基础配置
+
 | 环境变量 | 描述 | 必填 |
 |----------|------|------|
 | `DATABASE_URL` | PostgreSQL 连接字符串 | 是 |
+| `DB_LOG_LEVEL` | GORM/SQL 日志级别：`silent`、`error`、`warn`、`info` | 否，默认 `info` |
 | `JWT_SECRET` | JWT 签名密钥 | 是 |
-| `GITHUB_CLIENT_ID` | GitHub OAuth Client ID | 是 |
-| `GITHUB_CLIENT_SECRET` | GitHub OAuth Client Secret | 是 |
-| `GITHUB_REDIRECT_URI` | OAuth 回调 URL | 是 |
 | `OSTREE_REPOS_BASE` | 用户 OSTree 仓库基础路径 | 是 |
 | `DEDUP_SCAN_INTERVAL` | objects 去重扫描间隔（Go duration，<=0 关闭）| 否，默认 10m |
 | `MAX_UPLOAD_SIZE` | 最大上传大小（字节）| 否，默认 2GB |
+
+#### 10.4.2 登录认证配置
+
+GitHub 与通用 OIDC 均可选，但**至少要启用一种**，否则服务启动失败并提示需要设置哪些变量；GitHub 凭据不再强制要求。
+
+| 环境变量 | 描述 | 默认值 / 必填 |
+|----------|------|---------------|
+| `GITHUB_ENABLED` | 是否启用 GitHub 登录 | 未显式设置时：`GITHUB_CLIENT_ID` 非空即视为启用 |
+| `GITHUB_CLIENT_ID` | GitHub OAuth App Client ID | 启用 GitHub 时必填 |
+| `GITHUB_CLIENT_SECRET` | GitHub OAuth App Client Secret | 启用 GitHub 时必填 |
+| `GITHUB_REDIRECT_URI` | GitHub 回调 URL，必须与 OAuth App 登记的一致 | 默认 `http://localhost:8080/auth/github/callback` |
+| `OIDC_ENABLED` | 是否启用通用 OIDC 登录 | 默认 `false` |
+| `OIDC_ISSUER` | IdP issuer，用于 discovery（如 `https://gitlab.com`、`https://keycloak.example.com/realms/<realm>`）| 启用 OIDC 时必填；必须为 http(s) 绝对地址，且与 id_token 的 `iss` 一致 |
+| `OIDC_CLIENT_ID` | OIDC 应用 Client ID | 启用 OIDC 时必填 |
+| `OIDC_CLIENT_SECRET` | OIDC 应用 Client Secret | 启用 OIDC 时必填 |
+| `OIDC_REDIRECT_URI` | OIDC 回调 URL，必须与 IdP 应用登记的 Redirect URI 一致 | 默认 `http://localhost:8080/auth/oidc/callback` |
+| `OIDC_DISPLAY_NAME` | 登录按钮文案（如 GitLab、Keycloak）| 默认 `OIDC` |
+| `OIDC_SCOPES` | 逗号分隔的 scope，必须包含 `openid` | 默认 `openid,profile,email` |
+| `OIDC_GROUPS_CLAIM` | 用户组 claim 名称（GitLab 为 groups）| 默认 `groups` |
+| `OIDC_PKCE` | 是否使用 PKCE（S256）| 默认 `true` |
+| `OIDC_USE_USERINFO` | 是否调用 userinfo 端点补全 claim（groups 等）| 默认 `true` |
+
+> 校验要点：`OIDC_ISSUER` 末尾的 `/` 会自动去掉；`OIDC_SCOPES` 缺少 `openid` 时启动失败；启用 GitHub 却缺少 Client ID/Secret 时启动失败，并提示可设置 `GITHUB_ENABLED=false` 关闭 GitHub。
 
 ---
 
@@ -1883,9 +2047,9 @@ func TestUploadIntegration(t *testing.T) {
 
 ```javascript
 test('upload application flow', async ({ page }) => {
-  // 登录
+  // 登录：登录按钮由 /api/auth/providers 动态渲染，按 provider 选择
   await page.goto('/login');
-  await page.click('button[github-login]');
+  await page.click('a[href="/auth/github"]');
 
   // 导航到上传页面
   await page.goto('/upload');
@@ -1936,6 +2100,12 @@ test('upload application flow', async ({ page }) => {
 | Pull-local | OSTree 命令，用于在本地仓库间复制提交 |
 | Tar.xz | 使用 LZMA 压缩的 tar 归档文件 |
 | OAuth2 | 开放授权协议，用于第三方应用认证 |
+| OIDC | OpenID Connect，构建在 OAuth2 之上的身份认证层，提供 id_token 与发现机制 |
+| IdP | Identity Provider，身份提供方（GitHub、GitLab、Keycloak、Dex 等） |
+| Discovery | 通过 `<issuer>/.well-known/openid-configuration` 自动获取 IdP 的端点与 issuer 信息 |
+| id_token | OIDC 返回的 JWT，包含用户身份 claim，需要用 JWKS 验签 |
+| PKCE | Proof Key for Code Exchange，防止授权码被拦截的扩展（S256） |
+| Subject | 提供方内稳定且不可变的用户 ID（OIDC 的 `sub`、GitHub 的数字 ID） |
 | JWT | JSON Web Token，安全的身份认证令牌 |
 
 ---
@@ -1946,6 +2116,10 @@ test('upload application flow', async ({ page }) => {
 - [GORM](https://gorm.io/)
 - [OSTree Documentation](https://ostree.readthedocs.io/)
 - [GitHub OAuth Apps](https://docs.github.com/en/developers/apps/building-oauth-apps)
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html)
+- [GitLab as OpenID Connect identity provider](https://docs.gitlab.com/ee/integration/openid_connect_provider.html)
+- [Keycloak Documentation](https://www.keycloak.org/documentation)
+- [Dex Documentation](https://dexidp.io/docs/)
 - [Linglong Project](https://github.com/deepin-linglong/)
 
 ---
@@ -1955,6 +2129,7 @@ test('upload application flow', async ({ page }) => {
 | 版本 | 日期 | 描述 |
 |------|------|------|
 | 1.0 | 2024-01-15 | 初始架构设计文档 |
+| 1.1 | 2026-11-30 | 认证升级为可插拔登录提供方：GitHub OAuth2（可选）+ 通用 OIDC（可选）；路由改为 `/auth/{provider}`，新增 `GET /api/auth/providers`；users 表新增 provider/subject/email 与 `(provider, subject)` 唯一索引；环境变量新增 `GITHUB_ENABLED` 与完整 `OIDC_*` |
 
 ---
 

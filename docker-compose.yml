@@ -8,9 +8,22 @@ services:
     environment:
       - DATABASE_URL=postgres://linglong:linglong@postgres:5432/linglonghub?sslmode=disable
       - JWT_SECRET=your-secret-key-change-in-production
-      - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID}
-      - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}
-      - GITHUB_REDIRECT_URI=http://localhost:8080/auth/github/callback
+      # GitHub 登录（可选）：未设置 GITHUB_ENABLED 时，GITHUB_CLIENT_ID 非空即启用
+      - GITHUB_ENABLED=${GITHUB_ENABLED:-}
+      - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-}
+      - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
+      - GITHUB_REDIRECT_URI=${GITHUB_REDIRECT_URI:-http://localhost:8080/auth/github/callback}
+      # 通用 OIDC 登录（可选，GitLab/Keycloak/Dex 等）
+      - OIDC_ENABLED=${OIDC_ENABLED:-false}
+      - OIDC_ISSUER=${OIDC_ISSUER:-}
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
+      - OIDC_REDIRECT_URI=${OIDC_REDIRECT_URI:-http://localhost:8080/auth/oidc/callback}
+      - OIDC_DISPLAY_NAME=${OIDC_DISPLAY_NAME:-OIDC}
+      - OIDC_SCOPES=${OIDC_SCOPES:-openid,profile,email}
+      - OIDC_GROUPS_CLAIM=${OIDC_GROUPS_CLAIM:-groups}
+      - OIDC_PKCE=${OIDC_PKCE:-true}
+      - OIDC_USE_USERINFO=${OIDC_USE_USERINFO:-true}
       - OSTREE_REPOS_BASE=/var/lib/linglong-hub/repos
       - DEDUP_SCAN_INTERVAL=10m
       - MAX_UPLOAD_SIZE=2147483648
