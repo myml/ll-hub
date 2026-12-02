@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -139,5 +140,177 @@ func TestListAppsIncludesLatestSize(t *testing.T) {
 	}
 	if got, _ := item["latest_size"].(float64); int64(got) != 2*1024*1024 {
 		t.Errorf("latest_size = %v，期望 %d", item["latest_size"], 2*1024*1024)
+	}
+}
+
+// TestListAppsChannelFilterNoDuplicate 按通道筛选时，一个应用有多个同通道版本也只应出现一次
+func TestListAppsChannelFilterNoDuplicate(t *testing.T) {
+	r := newAppTestRouter(t)
+	appID := seedAppWithVersions(t)
+
+	// 追加两个 main 通道版本（不同架构/模块），筛选 main 时不能让应用重复出现
+	extra := []model.AppVersion{
+		{AppID: appID, Version: "1.1.0", Channel: "main", Arch: "x86_64", Module: "binary", CommitID: "commit-3", Size: 10},
+		{AppID: appID, Version: "1.1.0", Channel: "main", Arch: "arm64", Module: "binary", CommitID: "commit-4", Size: 11},
+	}
+	for i := range extra {
+		if err := database.DB.Create(&extra[i]).Error; err != nil {
+			t.Fatalf("创建版本失败: %v", err)
+		}
+	}
+
+	rec := doRequest(r, "/api/apps?channel=main&page=1&page_size=20", nil)
+	body := decodeResponse(t, rec)
+
+	data, ok := body["data"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("响应缺少 data 对象: %s", rec.Body.String())
+	}
+	if got, _ := data["total"].(float64); int64(got) != 1 {
+		t.Errorf("total = %v，期望 1", data["total"])
+	}
+	items, ok := data["items"].([]interface{})
+	if !ok || len(items) != 1 {
+		t.Fatalf("期望 1 个应用，实际 %d 个，body=%s", len(items), rec.Body.String())
+	}
+}
+
+// TestListAppsSearchKeywordWithKindFilter 搜索关键词与其它筛选条件必须同时生效（OR 需要括号）
+func TestListAppsSearchKeywordWithKindFilter(t *testing.T) {
+	r := newAppTestRouter(t)
+	seedAppWithVersions(t)
+
+	rec := doRequest(r, "/api/apps?kind=runtime&q=%E6%BC%94%E7%A4%BA", nil)
+	body := decodeResponse(t, rec)
+
+	data, ok := body["data"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("响应缺少 data 对象: %s", rec.Body.String())
+	}
+	items, ok := data["items"].([]interface{})
+	if !ok || len(items) != 0 {
+		t.Fatalf("kind=runtime 时不应命中 kind=app 的应用，实际 %d 个，body=%s", len(items), rec.Body.String())
+	}
+}
+
+// TestListAppsLatestVersionTieBreak created_at 完全相同（同一批上传）时，最新版本必须稳定取 id 最大的那条
+func TestListAppsLatestVersionTieBreak(t *testing.T) {
+	r := newAppTestRouter(t)
+	appID := seedAppWithVersions(t)
+
+	sameTime := time.Now().Add(time.Hour)
+	tie := []model.AppVersion{
+		{AppID: appID, Version: "2.0.0", Channel: "main", Arch: "x86_64", Module: "binary", CommitID: "c-1", Size: 100, CreatedAt: sameTime, UploadedAt: sameTime},
+		{AppID: appID, Version: "2.0.1", Channel: "main", Arch: "x86_64", Module: "binary", CommitID: "c-2", Size: 200, CreatedAt: sameTime, UploadedAt: sameTime},
+	}
+	for i := range tie {
+		if err := database.DB.Create(&tie[i]).Error; err != nil {
+			t.Fatalf("创建版本失败: %v", err)
+		}
+	}
+
+	body := decodeResponse(t, doRequest(r, "/api/apps", nil))
+	items, _ := body["data"].(map[string]interface{})["items"].([]interface{})
+	if len(items) != 1 {
+		t.Fatalf("期望 1 个应用，实际 %d 个，body=%s", len(items), body)
+	}
+	item := items[0].(map[string]interface{})
+	if got := item["latest_version"]; got != "2.0.1" {
+		t.Errorf("latest_version = %v，期望 2.0.1", got)
+	}
+	if got, _ := item["latest_size"].(float64); int64(got) != 200 {
+		t.Errorf("latest_size = %v，期望 200", item["latest_size"])
+	}
+}
+
+// TestListAppsPaginationNoOverlap 分页结果必须稳定且不重叠
+func TestListAppsPaginationNoOverlap(t *testing.T) {
+	r := newAppTestRouter(t)
+
+	user := model.User{Username: "bob", Nickname: "Bob"}
+	if err := database.DB.Create(&user).Error; err != nil {
+		t.Fatalf("创建用户失败: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		app := model.Application{
+			UserID: user.ID,
+			Name:   "app-" + strconv.Itoa(i),
+			IDStr:  "com.example.app" + strconv.Itoa(i),
+			Kind:   "app",
+		}
+		if err := database.DB.Create(&app).Error; err != nil {
+			t.Fatalf("创建应用失败: %v", err)
+		}
+	}
+
+	seen := make(map[float64]bool)
+	for page := 1; page <= 3; page++ {
+		body := decodeResponse(t, doRequest(r, "/api/apps?page="+strconv.Itoa(page)+"&page_size=2", nil))
+		items, _ := body["data"].(map[string]interface{})["items"].([]interface{})
+		for _, raw := range items {
+			id := raw.(map[string]interface{})["id"].(float64)
+			if seen[id] {
+				t.Fatalf("应用 id=%v 在多页中重复出现", id)
+			}
+			seen[id] = true
+		}
+	}
+	if len(seen) != 5 {
+		t.Errorf("翻页共取到 %d 个应用，期望 5 个", len(seen))
+	}
+}
+
+// TestListAppsAuthorFilter 按作者筛选：匹配用户名或昵称，支持大小写与中文
+func TestListAppsAuthorFilter(t *testing.T) {
+	r := newAppTestRouter(t)
+	seedAppWithVersions(t) // alice / Alice，应用 demo
+
+	bob := model.User{Provider: "test", Subject: "bob", Username: "bob", Nickname: "李四"}
+	if err := database.DB.Create(&bob).Error; err != nil {
+		t.Fatalf("创建用户失败: %v", err)
+	}
+	base := model.Application{
+		UserID: bob.ID,
+		Name:   "bob-base",
+		IDStr:  "com.example.bob",
+		Kind:   "base",
+	}
+	if err := database.DB.Create(&base).Error; err != nil {
+		t.Fatalf("创建应用失败: %v", err)
+	}
+
+	cases := []struct {
+		query    string
+		wantName string
+	}{
+		{"author=ali", "demo"},
+		{"author=ALICE", "demo"},
+		{"author=" + url.QueryEscape("李四"), "bob-base"},
+		{"author=" + url.QueryEscape("李"), "bob-base"},
+	}
+	for _, tc := range cases {
+		body := decodeResponse(t, doRequest(r, "/api/apps?"+tc.query, nil))
+		data, _ := body["data"].(map[string]interface{})
+		items, _ := data["items"].([]interface{})
+		if len(items) != 1 {
+			t.Fatalf("%s 期望 1 个应用，实际 %d 个，body=%s", tc.query, len(items), body)
+		}
+		if got := items[0].(map[string]interface{})["name"]; got != tc.wantName {
+			t.Errorf("%s 命中 %v，期望 %s", tc.query, got, tc.wantName)
+		}
+	}
+
+	// 作者与类型组合筛选：alice 没有 runtime 应用
+	body := decodeResponse(t, doRequest(r, "/api/apps?author=ali&kind=runtime", nil))
+	items, _ := body["data"].(map[string]interface{})["items"].([]interface{})
+	if len(items) != 0 {
+		t.Fatalf("author=ali&kind=runtime 期望 0 个，实际 %d 个", len(items))
+	}
+
+	// 作者直接传 user_id 时仍按用户过滤
+	body = decodeResponse(t, doRequest(r, "/api/apps?user_id="+strconv.FormatInt(bob.ID, 10), nil))
+	items, _ = body["data"].(map[string]interface{})["items"].([]interface{})
+	if len(items) != 1 {
+		t.Fatalf("user_id 过滤期望 1 个，实际 %d 个", len(items))
 	}
 }

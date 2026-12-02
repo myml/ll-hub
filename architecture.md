@@ -797,7 +797,7 @@ Authorization: Bearer {jwt_token} 或 Authorization: Token {api_token}
 
 **请求**
 ```
-GET /api/apps?page=1&page_size=20&channel=main&kind=runtime&q=deepin
+GET /api/apps?page=1&page_size=20&kind=runtime&q=deepin&author=alice
 ```
 
 **查询参数**
@@ -805,10 +805,11 @@ GET /api/apps?page=1&page_size=20&channel=main&kind=runtime&q=deepin
 |------|------|------|------|
 | page | INT | 否 | 页码，默认 1 |
 | page_size | INT | 否 | 每页数量，默认 20，最大 100 |
-| channel | STRING | 否 | 筛选通道（main, stable 等）|
-| kind | STRING | 否 | 筛选类型（runtime, app 等）|
+| channel | STRING | 否 | 筛选通道（main, stable 等），接口保留，首页不再提供入口 |
+| kind | STRING | 否 | 筛选类型（base, runtime, app）|
 | q | STRING | 否 | 搜索关键词（搜索 name 或 description）|
-| user | STRING | 否 | 筛选用户名 |
+| author | STRING | 否 | 按作者筛选，匹配用户名或昵称（部分匹配、不区分大小写）|
+| user_id | INT | 否 | 按用户 ID 精确筛选 |
 
 **响应**
 ```json
@@ -1275,8 +1276,8 @@ Token 权限（可配置）
 **功能**
 - 展示所有应用
 - 应用搜索
-- 筛选通道（main, stable 等）
-- 筛选类型（runtime, app 等）
+- 按作者筛选（用户名或昵称）
+- 筛选类型（base, runtime, app）
 - 分页显示
 
 **布局**
@@ -1285,7 +1286,7 @@ Token 权限（可配置）
 │                    导航栏                            │
 ├─────────────────────────────────────────────────────┤
 │  ┌───────────────────────────────────────────────┐  │
-│  │  搜索框                            筛选下拉框   │  │
+│  │  搜索框        类型下拉框  作者输入框  搜索按钮  │  │
 │  └───────────────────────────────────────────────┘  │
 ├─────────────────────────────────────────────────────┤
 │  应用卡片列表（网格布局）                            │

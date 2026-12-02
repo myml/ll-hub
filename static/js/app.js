@@ -6,9 +6,9 @@ const state = {
     page: 1,
     pageSize: 20,
     filter: {
-        channel: '',
-        kind: '',
-        q: ''
+        q: '',
+        author: '',
+        kind: ''
     }
 };
 
@@ -551,9 +551,10 @@ function renderPagination(total) {
 
 // 搜索功能
 function handleSearch() {
+    const authorInput = document.getElementById('author-filter');
     state.page = 1;
-    state.filter.q = document.getElementById('search-input').value;
-    state.filter.channel = document.getElementById('channel-filter').value;
+    state.filter.q = document.getElementById('search-input').value.trim();
+    state.filter.author = authorInput ? authorInput.value.trim() : '';
     state.filter.kind = document.getElementById('kind-filter').value;
     loadApps();
 }
@@ -575,6 +576,16 @@ function initEventListeners() {
             handleSearch();
         }
     });
+
+    // 作者输入框回车事件
+    const authorInput = document.getElementById('author-filter');
+    if (authorInput) {
+        authorInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                handleSearch();
+            }
+        });
+    }
 }
 
 // 页面加载完成

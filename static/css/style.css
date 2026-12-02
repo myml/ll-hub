@@ -228,6 +228,13 @@ body {
     font-size: 1rem;
 }
 
+/* 作者筛选框比关键词框窄一些，避免搜索栏换行 */
+.search-box input#author-filter {
+    flex: 0 1 220px;
+    min-width: 160px;
+    max-width: 220px;
+}
+
 .search-box select {
     padding: 0.75rem;
     border: 1px solid var(--border-color);

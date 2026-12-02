@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/wrj97/linglong-hub/internal/database"
@@ -16,6 +17,7 @@ func (h *Handlers) ListApps(c *gin.Context) {
 	kind := c.Query("kind")
 	q := c.Query("q")
 	userID := c.Query("user_id")
+	author := strings.TrimSpace(c.Query("author"))
 
 	query := database.DB.Model(&model.Application{})
 
@@ -24,10 +26,24 @@ func (h *Handlers) ListApps(c *gin.Context) {
 		query = query.Where("user_id = ?", userID)
 	}
 
+	// 按作者过滤：用户名或昵称的部分匹配，不区分大小写
+	// 同样走子查询，避免 JOIN 用户表后影响分页行数
+	if author != "" {
+		authorSubQuery := database.DB.Model(&model.User{}).
+			Select("id").
+			Where("LOWER(username) LIKE LOWER(?) OR LOWER(nickname) LIKE LOWER(?)",
+				"%"+author+"%", "%"+author+"%")
+		query = query.Where("applications.user_id IN (?)", authorSubQuery)
+	}
+
 	// 筛选条件
+	// 通道是版本级属性：同一应用在同一通道下可能有多个版本（架构/模块不同）。
+	// 这里必须用子查询而不是 JOIN，否则该应用会按版本数重复出现、total 也会被放大。
 	if channel != "" {
-		query = query.Joins("JOIN app_versions ON applications.id = app_versions.app_id").
-			Where("app_versions.channel = ?", channel)
+		versionSubQuery := database.DB.Model(&model.AppVersion{}).
+			Select("app_id").
+			Where("channel = ?", channel)
+		query = query.Where("applications.id IN (?)", versionSubQuery)
 	}
 	if kind != "" {
 		query = query.Where("kind = ?", kind)
@@ -41,9 +57,13 @@ func (h *Handlers) ListApps(c *gin.Context) {
 	query.Count(&total)
 
 	// 分页查询
+	// 必须给出稳定排序：OFFSET/LIMIT 在没有 ORDER BY 时行序由数据库决定（PostgreSQL 不保证），
+	// 翻页时同一个应用可能出现在两页里，或者被整页跳过。
 	var apps []model.Application
 	offset := (page - 1) * pageSize
-	query.Preload("User").Offset(offset).Limit(pageSize).Find(&apps)
+	query.Preload("User").
+		Order("applications.id ASC").
+		Offset(offset).Limit(pageSize).Find(&apps)
 
 	// 批量获取最新版本和版本数量
 	appIDs := make([]int64, len(apps))
@@ -59,10 +79,17 @@ func (h *Handlers) ListApps(c *gin.Context) {
 	}
 	var latestVersions []LatestVersion
 	if len(appIDs) > 0 {
+		// 用 id 作为 created_at 相同时的兜底排序，保证每个应用只取到一行；
+		// 原来的 (app_id, created_at) IN (...) 在时间戳打平时会返回多行，版本和大小会变成随机值。
 		database.DB.Model(&model.AppVersion{}).
 			Select("app_id, version, size").
 			Where("app_id IN ?", appIDs).
-			Where("(app_id, created_at) IN (SELECT app_id, MAX(created_at) FROM app_versions GROUP BY app_id)").
+			Where(`app_versions.id = (
+				SELECT v2.id FROM app_versions v2
+				WHERE v2.app_id = app_versions.app_id
+				ORDER BY v2.created_at DESC, v2.id DESC
+				LIMIT 1
+			)`).
 			Find(&latestVersions)
 	}
 	latestVersionMap := make(map[int64]string)
@@ -196,7 +223,8 @@ func (h *Handlers) ListAppVersions(c *gin.Context) {
 
 	var versions []model.AppVersion
 	offset := (page - 1) * pageSize
-	query.Order("created_at DESC").Offset(offset).Limit(pageSize).Find(&versions)
+	// created_at 相同时（同一批上传）用 id 兜底，否则分页顺序不稳定，同一版本可能翻页重复出现
+	query.Order("created_at DESC, id DESC").Offset(offset).Limit(pageSize).Find(&versions)
 
 	// 构建响应数据
 	items := make([]gin.H, 0, len(versions))
