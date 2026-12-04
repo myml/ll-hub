@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/myml/linglong-tools/v2/pkg/uab"
 	"github.com/wrj97/linglong-hub/internal/database"
 	"github.com/wrj97/linglong-hub/internal/model"
 )
@@ -198,6 +199,61 @@ func buildUABELF(t *testing.T, meta, bundle []byte, sign ...[]byte) []byte {
 	}
 
 	return buf.Bytes()
+}
+
+func TestExtractUABErofs19PathWorkaround(t *testing.T) {
+	pkg := buildUABPackage(t, "org.example.uab", "1.0.0")
+	root := t.TempDir()
+	archivePath := filepath.Join(root, "input.uab")
+	if err := os.WriteFile(archivePath, pkg, 0644); err != nil {
+		t.Fatalf("写入 UAB 失败: %v", err)
+	}
+
+	// 模拟 erofs-utils 1.9：没有 --path=/ 时会把 packed inode 当成根文件，
+	// 先创建 bundle 文件后报 "path is not a directory"；有 --path=/ 时正常解压。
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0755); err != nil {
+		t.Fatalf("创建 fake bin 失败: %v", err)
+	}
+	script := `#!/bin/sh
+case "$1" in
+  --help) echo "--path=X --offset=# --extract[=X]"; exit 0 ;;
+esac
+out=""
+path=""
+for arg in "$@"; do
+  case "$arg" in
+    --path=/*) path=1 ;;
+    --extract=*) out="${arg#--extract=}" ;;
+  esac
+done
+if [ -z "$path" ]; then
+  echo "path is not a directory: $out" >&2
+  exit 1
+fi
+mkdir -p "$out/layers/org.example.uab/binary"
+`
+	if err := os.WriteFile(filepath.Join(binDir, "fsck.erofs"), []byte(script), 0755); err != nil {
+		t.Fatalf("写入 fake fsck.erofs 失败: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	file, err := uab.Open(archivePath)
+	if err != nil {
+		t.Fatalf("打开 UAB 失败: %v", err)
+	}
+	defer file.Close()
+
+	bundleDir := filepath.Join(root, "bundle")
+	if err := os.MkdirAll(bundleDir, 0755); err != nil {
+		t.Fatalf("创建 bundle 目录失败: %v", err)
+	}
+	if err := extractUAB(file, archivePath, bundleDir); err != nil {
+		t.Fatalf("兼容解压失败: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(bundleDir, "layers", "org.example.uab", "binary")); err != nil {
+		t.Fatalf("未通过 --path=/ 解压: %v", err)
+	}
 }
 
 func TestUploadUAB(t *testing.T) {
