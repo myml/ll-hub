@@ -140,6 +140,11 @@ func (m *Manager) prepareUAB(archivePath, workDir string) (*AppInfo, string, err
 	defer file.Close()
 
 	bundleDir := filepath.Join(workDir, "bundle")
+	// 部分发行版的 fsck.erofs 不会自动创建 --extract 目标目录，
+	// 会报 "path is not a directory"，这里先建好
+	if err := os.MkdirAll(bundleDir, 0755); err != nil {
+		return nil, "", fmt.Errorf("failed to create uab extract directory: %w", err)
+	}
 	// Extract 会同时解压 bundle 和 linglong.bundle.sign，
 	// 签名会落到对应应用层的 entries/share/deepin-elf-verify/.elfsign
 	if err := file.Extract(bundleDir); err != nil {
