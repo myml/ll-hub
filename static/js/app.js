@@ -355,6 +355,35 @@ function formatSize(bytes) {
     return `${size.toFixed(2)} ${units[unitIndex]}`;
 }
 
+// 一个版本会按 module（binary/develop/lang…）拆成多层
+function latestModules(app) {
+    return Array.isArray(app.latest_modules)
+        ? app.latest_modules.filter(m => m && m.module)
+        : [];
+}
+
+// 详情页等单行场景用分隔符拼成一行
+function formatModuleSizes(app, separator = ' · ') {
+    const modules = latestModules(app);
+    if (modules.length === 0) {
+        return formatSize(app.latest_size);
+    }
+    return modules.map(m => `${m.module} ${formatSize(m.size)}`).join(separator);
+}
+
+// 弹窗里用两列网格：模块名左对齐、大小右对齐，数字等宽
+function formatModuleSizesHTML(app) {
+    const modules = latestModules(app);
+    if (modules.length === 0) {
+        return escapeAttr(formatSize(app.latest_size));
+    }
+    const rows = modules.map(m => `
+        <span class="module-size-name">${escapeAttr(m.module)}</span>
+        <span class="module-size-value">${formatSize(m.size)}</span>
+    `).join('');
+    return `<span class="module-size-list">${rows}</span>`;
+}
+
 // 显示安装对话框
 function showInstallModal(app) {
     const modal = document.getElementById('install-modal');
@@ -381,7 +410,7 @@ function showInstallModal(app) {
     }
 
     appVersionEl.textContent = app.latest_version || '暂无版本';
-    appSizeEl.textContent = formatSize(app.latest_size);
+    appSizeEl.innerHTML = formatModuleSizesHTML(app);
 
     appDescEl.textContent = app.description || '暂无描述';
     repoAddCmd.textContent = `ll-cli repo add ${app.owner.username} ${window.location.origin}`;

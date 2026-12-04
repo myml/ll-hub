@@ -56,7 +56,7 @@ function renderAppDetail(app) {
                     <span class="app-kind">${app.kind}</span>
                     <span class="app-base">Base: ${app.base || 'N/A'}</span>
                     <span class="app-version">版本: ${escapeAttr(app.latest_version || '暂无版本')}</span>
-                    <span class="app-size">大小: ${formatSize(app.latest_size)}</span>
+                    <span class="app-size">大小: ${escapeAttr(formatModuleSizes(app))}</span>
                     <span class="app-owner">
                         ${ownerAvatarHtml}
                         ${ownerName}

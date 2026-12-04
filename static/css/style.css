@@ -546,6 +546,7 @@ body {
     padding: 0.25rem 0.75rem;
     border-radius: 4px;
     font-size: 0.875rem;
+    word-break: normal;
 }
 
 .app-owner {
@@ -817,6 +818,32 @@ body {
     font-size: 0.85rem;
     color: var(--text-color);
     word-break: break-all;
+}
+
+/* 一个版本有多个 module 时用两列对齐展示，避免大小参差不齐 */
+#modal-app-size {
+    word-break: normal;
+    overflow-wrap: break-word;
+}
+
+.module-size-list {
+    display: inline-grid;
+    grid-template-columns: max-content max-content;
+    column-gap: 1.5rem;
+    row-gap: 0.15rem;
+    align-items: baseline;
+    font-variant-numeric: tabular-nums;
+}
+
+.module-size-name {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 0.8rem;
+    color: var(--light-text);
+}
+
+.module-size-value {
+    text-align: right;
+    white-space: nowrap;
 }
 
 .app-kind-badge {

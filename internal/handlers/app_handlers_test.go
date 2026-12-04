@@ -223,6 +223,97 @@ func TestListAppsLatestVersionTieBreak(t *testing.T) {
 	}
 }
 
+// seedMultiModuleApp 追加一个包含多个 module 的最新版本：
+// 2.0.0 的 binary + develop 是最新版本，1.9.0 的 lang 是旧版本，不应混入。
+func seedMultiModuleApp(t *testing.T) int64 {
+	t.Helper()
+
+	appID := seedAppWithVersions(t)
+	base := time.Now().Add(time.Hour)
+	versions := []model.AppVersion{
+		{AppID: appID, Version: "1.9.0", Channel: "main", Arch: "x86_64", Module: "lang", CommitID: "old-lang", Size: 9999, CreatedAt: base.Add(-2 * time.Hour), UploadedAt: base.Add(-2 * time.Hour)},
+		{AppID: appID, Version: "2.0.0", Channel: "main", Arch: "x86_64", Module: "binary", CommitID: "new-binary", Size: 3000, CreatedAt: base, UploadedAt: base},
+		{AppID: appID, Version: "2.0.0", Channel: "main", Arch: "x86_64", Module: "develop", CommitID: "new-develop", Size: 500, CreatedAt: base.Add(time.Minute), UploadedAt: base.Add(time.Minute)},
+	}
+	for i := range versions {
+		if err := database.DB.Create(&versions[i]).Error; err != nil {
+			t.Fatalf("创建版本失败: %v", err)
+		}
+	}
+	return appID
+}
+
+// assertLatestModules 校验 latest_modules 的数量、顺序与大小
+func assertLatestModules(t *testing.T, data map[string]interface{}) {
+	t.Helper()
+
+	modules, ok := data["latest_modules"].([]interface{})
+	if !ok {
+		t.Fatalf("响应缺少 latest_modules 数组: %v", data["latest_modules"])
+	}
+	if len(modules) != 2 {
+		t.Fatalf("latest_modules 数量 = %d，期望 2，data=%v", len(modules), data)
+	}
+
+	first, _ := modules[0].(map[string]interface{})
+	if first["module"] != "binary" {
+		t.Errorf("第一个模块 = %v，期望 binary（大小降序）", first["module"])
+	}
+	if got, _ := first["size"].(float64); int64(got) != 3000 {
+		t.Errorf("binary 大小 = %v，期望 3000", first["size"])
+	}
+
+	second, _ := modules[1].(map[string]interface{})
+	if second["module"] != "develop" {
+		t.Errorf("第二个模块 = %v，期望 develop", second["module"])
+	}
+	if got, _ := second["size"].(float64); int64(got) != 500 {
+		t.Errorf("develop 大小 = %v，期望 500", second["size"])
+	}
+}
+
+// TestGetAppReturnsAllLatestModules 同一版本按 module 拆成多行时，
+// 详情接口必须返回每个模块的大小，而不是只取最新一行（develop）。
+func TestGetAppReturnsAllLatestModules(t *testing.T) {
+	r := newAppTestRouter(t)
+	appID := seedMultiModuleApp(t)
+
+	body := decodeResponse(t, doRequest(r, "/api/apps/"+strconv.FormatInt(appID, 10), nil))
+	data, ok := body["data"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("响应缺少 data 对象: %v", body)
+	}
+	if got := data["latest_version"]; got != "2.0.0" {
+		t.Errorf("latest_version = %v，期望 2.0.0", got)
+	}
+	if got, _ := data["latest_size"].(float64); int64(got) != 3500 {
+		t.Errorf("latest_size = %v，期望 3500（binary+develop）", data["latest_size"])
+	}
+	assertLatestModules(t, data)
+}
+
+// TestListAppsReturnsAllLatestModules 列表接口（弹窗数据来源）同样要返回所有模块。
+func TestListAppsReturnsAllLatestModules(t *testing.T) {
+	r := newAppTestRouter(t)
+	seedMultiModuleApp(t)
+
+	body := decodeResponse(t, doRequest(r, "/api/apps", nil))
+	data, _ := body["data"].(map[string]interface{})
+	items, _ := data["items"].([]interface{})
+	if len(items) != 1 {
+		t.Fatalf("期望 1 个应用，实际 %d 个，body=%v", len(items), body)
+	}
+	item, _ := items[0].(map[string]interface{})
+
+	if got := item["latest_version"]; got != "2.0.0" {
+		t.Errorf("latest_version = %v，期望 2.0.0", got)
+	}
+	if got, _ := item["latest_size"].(float64); int64(got) != 3500 {
+		t.Errorf("latest_size = %v，期望 3500（binary+develop）", item["latest_size"])
+	}
+	assertLatestModules(t, item)
+}
+
 // TestListAppsPaginationNoOverlap 分页结果必须稳定且不重叠
 func TestListAppsPaginationNoOverlap(t *testing.T) {
 	r := newAppTestRouter(t)

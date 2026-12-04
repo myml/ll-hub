@@ -834,6 +834,10 @@ GET /api/apps?page=1&page_size=20&kind=runtime&q=deepin&author=alice
         },
         "latest_version": "23.1.0.3",
         "latest_size": 413747564,
+        "latest_modules": [
+          { "module": "binary", "size": 413700000 },
+          { "module": "develop", "size": 47564 }
+        ],
         "versions_count": 5,
         "created_at": "2024-01-01T00:00:00Z",
         "updated_at": "2024-01-15T00:00:00Z"
@@ -889,6 +893,10 @@ GET /api/apps/{app_id}
     },
     "latest_version": "23.1.0.3",
     "latest_size": 413747564,
+    "latest_modules": [
+      { "module": "binary", "size": 413700000 },
+      { "module": "develop", "size": 47564 }
+    ],
     "created_at": "2024-01-01T00:00:00Z",
     "updated_at": "2024-01-15T00:00:00Z"
   }

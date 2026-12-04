@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 
@@ -8,6 +9,63 @@ import (
 	"github.com/wrj97/linglong-hub/internal/database"
 	"github.com/wrj97/linglong-hub/internal/model"
 )
+
+// moduleSize 一个版本中单个模块（binary/develop/lang…）的大小
+type moduleSize struct {
+	Module string `json:"module"`
+	Size   int64  `json:"size"`
+}
+
+// versionKey 唯一确定一个版本；同一版本会按 module 拆成多行
+type versionKey struct {
+	AppID   int64
+	Version string
+	Channel string
+	Arch    string
+}
+
+// loadModulesByApp 一次取回这些应用的所有版本，按版本把各模块分组。
+// 最新版本展示时需要同一 version/channel/arch 下的所有模块，
+// 不能只取最新那一行，否则会把 develop 这类小模块当成整个包的大小。
+func loadModulesByApp(appIDs []int64) map[versionKey][]moduleSize {
+	grouped := make(map[versionKey][]moduleSize)
+	if len(appIDs) == 0 {
+		return grouped
+	}
+
+	var versions []model.AppVersion
+	if err := database.DB.
+		Select("app_id, version, channel, arch, module, size").
+		Where("app_id IN ?", appIDs).
+		Find(&versions).Error; err != nil {
+		return grouped
+	}
+
+	for _, v := range versions {
+		key := versionKey{AppID: v.AppID, Version: v.Version, Channel: v.Channel, Arch: v.Arch}
+		grouped[key] = append(grouped[key], moduleSize{Module: v.Module, Size: v.Size})
+	}
+	for key := range grouped {
+		modules := grouped[key]
+		// 大模块（通常是 binary）排前面，大小相同时按模块名稳定排序
+		sort.Slice(modules, func(i, j int) bool {
+			if modules[i].Size == modules[j].Size {
+				return modules[i].Module < modules[j].Module
+			}
+			return modules[i].Size > modules[j].Size
+		})
+	}
+	return grouped
+}
+
+// totalModuleSize 返回一个版本所有模块的大小合计
+func totalModuleSize(modules []moduleSize) int64 {
+	var total int64
+	for _, m := range modules {
+		total += m.Size
+	}
+	return total
+}
 
 // ListApps 获取应用列表
 func (h *Handlers) ListApps(c *gin.Context) {
@@ -75,14 +133,15 @@ func (h *Handlers) ListApps(c *gin.Context) {
 	type LatestVersion struct {
 		AppID   int64
 		Version string
-		Size    int64
+		Channel string
+		Arch    string
 	}
 	var latestVersions []LatestVersion
 	if len(appIDs) > 0 {
 		// 用 id 作为 created_at 相同时的兜底排序，保证每个应用只取到一行；
 		// 原来的 (app_id, created_at) IN (...) 在时间戳打平时会返回多行，版本和大小会变成随机值。
 		database.DB.Model(&model.AppVersion{}).
-			Select("app_id, version, size").
+			Select("app_id, version, channel, arch").
 			Where("app_id IN ?", appIDs).
 			Where(`app_versions.id = (
 				SELECT v2.id FROM app_versions v2
@@ -94,9 +153,19 @@ func (h *Handlers) ListApps(c *gin.Context) {
 	}
 	latestVersionMap := make(map[int64]string)
 	latestSizeMap := make(map[int64]int64)
-	for _, lv := range latestVersions {
-		latestVersionMap[lv.AppID] = lv.Version
-		latestSizeMap[lv.AppID] = lv.Size
+	latestModulesMap := make(map[int64][]moduleSize)
+	if len(latestVersions) > 0 {
+		grouped := loadModulesByApp(appIDs)
+		for _, lv := range latestVersions {
+			key := versionKey{AppID: lv.AppID, Version: lv.Version, Channel: lv.Channel, Arch: lv.Arch}
+			modules := grouped[key]
+			if modules == nil {
+				modules = []moduleSize{}
+			}
+			latestVersionMap[lv.AppID] = lv.Version
+			latestModulesMap[lv.AppID] = modules
+			latestSizeMap[lv.AppID] = totalModuleSize(modules)
+		}
 	}
 
 	// 获取每个应用的版本数量
@@ -120,6 +189,10 @@ func (h *Handlers) ListApps(c *gin.Context) {
 	// 构建响应数据
 	items := make([]gin.H, 0, len(apps))
 	for _, a := range apps {
+		modules := latestModulesMap[a.ID]
+		if modules == nil {
+			modules = []moduleSize{}
+		}
 		items = append(items, gin.H{
 			"id":          a.ID,
 			"name":        a.Name,
@@ -133,6 +206,7 @@ func (h *Handlers) ListApps(c *gin.Context) {
 			},
 			"latest_version": latestVersionMap[a.ID],
 			"latest_size":    latestSizeMap[a.ID],
+			"latest_modules": modules,
 			"versions_count": versionCountMap[a.ID],
 			"created_at":     a.CreatedAt,
 			"updated_at":     a.UpdatedAt,
@@ -174,11 +248,18 @@ func (h *Handlers) GetApp(c *gin.Context) {
 	var latest model.AppVersion
 	var latestVersion string
 	var latestSize int64
+	latestModules := []moduleSize{}
 	if err := database.DB.Where("app_id = ?", app.ID).
 		Order("created_at DESC, id DESC").
 		First(&latest).Error; err == nil {
 		latestVersion = latest.Version
-		latestSize = latest.Size
+		key := versionKey{AppID: app.ID, Version: latest.Version, Channel: latest.Channel, Arch: latest.Arch}
+		if modules := loadModulesByApp([]int64{app.ID})[key]; len(modules) > 0 {
+			latestModules = modules
+			latestSize = totalModuleSize(modules)
+		} else {
+			latestSize = latest.Size
+		}
 	}
 
 	SuccessResponse(c, gin.H{
@@ -196,6 +277,7 @@ func (h *Handlers) GetApp(c *gin.Context) {
 		},
 		"latest_version": latestVersion,
 		"latest_size":    latestSize,
+		"latest_modules": latestModules,
 		"created_at":     app.CreatedAt,
 		"updated_at":     app.UpdatedAt,
 	})
