@@ -84,7 +84,7 @@ GitHub 侧同理：在 GitHub OAuth App 的 Authorization callback URL 中填入
 支持 `.tgz`、`.uab`（最大 2GB）：
 
 - `.tgz` 解压后读取根目录的 `info.json`；
-- `.uab` 由 [linglong-tools](https://github.com/myml/linglong-tools) 的 `Extract` 解压 bundle 和签名：服务端检查 `layers/` 下只有一条 `layers/<id>/<module>` 路径，直接提交该目录；目录多于一个（或没有）会报错。`linglong.bundle.sign` 由 `Extract` 解压到对应层的 `entries/share/deepin-elf-verify/.elfsign`，随应用一起提交。服务端需要能执行 `fsck.erofs`（Debian/Ubuntu 安装 `erofs-utils`，Docker 镜像已内置）。
+- `.uab` 由 [linglong-tools](https://github.com/myml/linglong-tools) 读取元信息并解压 bundle：服务端检查 `layers/` 下只有一条 `layers/<id>/<module>` 路径，直接提交该目录；目录多于一个（或没有）会报错。`linglong.bundle.sign` 解压到该层的 `entries/share/deepin-elf-verify/.elfsign`，随应用一起提交。服务端需要能执行 `fsck.erofs`（Debian/Ubuntu 安装 `erofs-utils`，Docker 镜像已内置）。
 
 下文示例中的 `$github_username` 指登录后的系统用户名（使用 GitHub 登录时即 GitHub 用户名）。
 

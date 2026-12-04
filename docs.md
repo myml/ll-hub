@@ -26,7 +26,7 @@
 支持上传最大 2G 的 `.tgz`、`.uab` 两种格式：
 
 - `.tgz`：直接解压，读取根目录的 info.json 并提交解压后的整个目录；
-- `.uab`：通过 [linglong-tools](https://github.com/myml/linglong-tools) 的 `Extract` 解压 bundle 和 `linglong.bundle.sign`；服务端检查 `layers/` 下只有一条 `layers/<id>/<module>` 路径，直接提交该目录，多于一个目录会报错。签名由 `Extract` 放到对应层的 `entries/share/deepin-elf-verify/.elfsign`，随应用提交（需要系统提供 `fsck.erofs`，Docker 镜像已安装 erofs-utils）。
+- `.uab`：通过 [linglong-tools](https://github.com/myml/linglong-tools) 读取元信息并解压 bundle；服务端检查 `layers/` 下只有一条 `layers/<id>/<module>` 路径，直接提交该目录，多于一个目录会报错。`linglong.bundle.sign` 解压到该层的 `entries/share/deepin-elf-verify/.elfsign`，随应用提交（需要系统提供 `fsck.erofs`，Docker 镜像已安装 erofs-utils）。
 
 tgz 包解压后的 info.json 格式如下
 

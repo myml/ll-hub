@@ -2,7 +2,7 @@
 
 本文分析 `linglong-tools` 解压 UAB 时可能出现的路径穿越、符号链接跟随和资源耗尽问题，并给出 upstream 可采用的修复方案与测试用例。
 
-> 背景：这些检查来自 linglong-hub 上传接口的加固实践。hub 目前按“直接调用 `uab.Extract`，并检查 `layers/` 下只有一条 `<id>/<module>` 路径”的方式简化；本文档把之前做过的防护单独整理出来，供 `linglong-tools` 参考。
+> 背景：这些检查来自 linglong-hub 上传接口的加固实践。hub 目前按“用 linglong-tools 解压 bundle，检查 `layers/` 下只有一条 `<id>/<module>` 路径，再把签名解压到该层”的方式简化；本文档把之前做过的防护单独整理出来，供 `linglong-tools` 参考。
 
 ## 1. 威胁模型
 

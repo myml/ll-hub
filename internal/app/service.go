@@ -147,13 +147,22 @@ func (m *Manager) prepareUAB(archivePath, workDir string) (*AppInfo, string, err
 	if err := os.MkdirAll(bundleDir, 0755); err != nil {
 		return nil, "", fmt.Errorf("failed to create uab extract directory: %w", err)
 	}
-	if err := extractUAB(file, archivePath, bundleDir); err != nil {
+	if err := extractUABBundle(file, archivePath, bundleDir); err != nil {
 		return nil, "", fmt.Errorf("failed to extract uab (fsck.erofs from erofs-utils is required): %w", err)
 	}
 
 	contentDir, err := findSingleUABLayerDir(bundleDir)
 	if err != nil {
 		return nil, "", err
+	}
+
+	// 签名必须落在实际选中的唯一 layer 下。不能依赖 AppLayerPath：
+	// 它只认 kind=app，runtime-only 的 UAB 即使只有一层也会报
+	// "couldn't find app layer in layers"。
+	if file.HasSign() {
+		if err := extractUABSign(file, contentDir); err != nil {
+			return nil, "", fmt.Errorf("failed to extract uab sign: %w", err)
+		}
 	}
 
 	appInfo, err := readAppInfo(contentDir)
@@ -163,29 +172,13 @@ func (m *Manager) prepareUAB(archivePath, workDir string) (*AppInfo, string, err
 	return appInfo, contentDir, nil
 }
 
-// extractUAB 解压 bundle 和签名。
+// extractUABBundle 只解压 bundle，签名由调用方放到选中的 layer 下。
 //
 // erofs-utils 1.9 的 fsck.erofs 在 --extract 时会先把 packed inode 当成
 // 根文件写到目标目录，导致 "path is not a directory" 或 "File exists"。
 // 1.9 新增的 --path=/ 可以只从根目录开始解压，绕过这个问题；旧版本没有
-// --path，仍使用 uab.Extract 的默认逻辑。
-func extractUAB(file *uab.UAB, archivePath, bundleDir string) error {
-	if !fsckSupportsPathRoot() {
-		return file.Extract(bundleDir)
-	}
-
-	if err := extractUABBundleWithPathRoot(file, archivePath, bundleDir); err != nil {
-		return err
-	}
-	return extractUABSign(file, bundleDir)
-}
-
-func fsckSupportsPathRoot() bool {
-	out, err := exec.Command("fsck.erofs", "--help").CombinedOutput()
-	return err == nil && strings.Contains(string(out), "--path=")
-}
-
-func extractUABBundleWithPathRoot(file *uab.UAB, archivePath, bundleDir string) error {
+// --path，使用普通的 --extract。
+func extractUABBundle(file *uab.UAB, archivePath, bundleDir string) error {
 	bundleName, ok := file.MetaInfo().Sections["bundle"]
 	if !ok {
 		return errors.New("couldn't find bundle section name")
@@ -202,35 +195,36 @@ func extractUABBundleWithPathRoot(file *uab.UAB, archivePath, bundleDir string) 
 		return fmt.Errorf("couldn't find section %s in %s", bundleName, archivePath)
 	}
 
-	out, err := exec.Command("fsck.erofs",
-		"--path=/",
+	args := make([]string, 0, 4)
+	if fsckSupportsPathRoot() {
+		args = append(args, "--path=/")
+	}
+	args = append(args,
 		fmt.Sprintf("--offset=%d", bundle.Offset),
 		fmt.Sprintf("--extract=%s", bundleDir),
 		archivePath,
-	).CombinedOutput()
+	)
+
+	out, err := exec.Command("fsck.erofs", args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("fsck erofs failed: %w %s", err, out)
 	}
 	return nil
 }
 
-// extractUABSign 与 uab.Extract 的签名处理保持一致，等 upstream 修复
-// erofs-utils 1.9 的 --extract 问题后可以删掉。
-func extractUABSign(file *uab.UAB, bundleDir string) error {
-	if !file.HasSign() {
-		return nil
-	}
+func fsckSupportsPathRoot() bool {
+	out, err := exec.Command("fsck.erofs", "--help").CombinedOutput()
+	return err == nil && strings.Contains(string(out), "--path=")
+}
 
-	appLayerPath, err := file.AppLayerPath()
-	if err != nil {
-		return fmt.Errorf("get app layer path error: %w", err)
-	}
-	signPath := filepath.Join(bundleDir, appLayerPath, "entries/share/deepin-elf-verify/.elfsign")
+// extractUABSign 与 uab.ExtractSign 一致，只是签名目录由调用方指定。
+func extractUABSign(file *uab.UAB, contentDir string) error {
+	signPath := filepath.Join(contentDir, "entries/share/deepin-elf-verify/.elfsign")
 	if err := os.MkdirAll(signPath, 0755); err != nil && !errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("mkdir sign path: %w", err)
 	}
 	if err := file.ExtractSign(signPath); err != nil {
-		return fmt.Errorf("extract uab sign: %w", err)
+		return err
 	}
 	return nil
 }

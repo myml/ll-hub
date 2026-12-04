@@ -1067,10 +1067,10 @@ channel/id/version/arch/module
 
 2. 解析并验证元数据
    ├── tgz 包：解压后读取根目录的 info.json
-   └── uab：用 linglong-tools 的 Extract 解压 bundle 和签名，
+   └── uab：用 linglong-tools 读取元信息并解压 bundle，
        检查 layers/ 下只有一条 layers/<id>/<module> 路径，
        直接提交该目录；多于一个目录报错。
-       linglong.bundle.sign 由 Extract 解压到该层的
+       linglong.bundle.sign 解压到该层的
        entries/share/deepin-elf-verify/.elfsign
 
 3. 检查同版本是否已存在

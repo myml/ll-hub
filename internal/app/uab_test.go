@@ -248,7 +248,7 @@ mkdir -p "$out/layers/org.example.uab/binary"
 	if err := os.MkdirAll(bundleDir, 0755); err != nil {
 		t.Fatalf("创建 bundle 目录失败: %v", err)
 	}
-	if err := extractUAB(file, archivePath, bundleDir); err != nil {
+	if err := extractUABBundle(file, archivePath, bundleDir); err != nil {
 		t.Fatalf("兼容解压失败: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(bundleDir, "layers", "org.example.uab", "binary")); err != nil {
@@ -392,6 +392,30 @@ func catRefFile(t *testing.T, m *Manager, username, ref, path string) []byte {
 		t.Fatalf("读取 %s 失败: %v, 输出: %s", path, err, output)
 	}
 	return output
+}
+
+func TestUploadUABRuntimeOnlyWithSign(t *testing.T) {
+	m := newTestManager(t)
+	const signContent = "runtime signature"
+	pkg := buildUABPackageWithLayers(t, "1.0.0", []uabTestLayer{
+		{id: "org.deepin.runtime", module: "binary", kind: "runtime", fileName: "runtime.txt", content: "runtime layer"},
+	}, buildSignTar(t, map[string]string{"00/deadbeef": signContent}))
+
+	app, version, err := uploadFile(t, m, 1, "alice", "runtime-signed.uab", pkg)
+	if err != nil {
+		t.Fatalf("上传带签名的 runtime UAB 失败: %v", err)
+	}
+	if app.IDStr != "org.deepin.runtime" {
+		t.Fatalf("应用 ID 不符: %s", app.IDStr)
+	}
+
+	ref := "main/org.deepin.runtime/1.0.0/x86_64/binary"
+	if current, err := m.ostreeManager.ResolveRef("alice", ref); err != nil || current != version.CommitID {
+		t.Fatalf("ref 不符: current=%s err=%v", current, err)
+	}
+	if got := catRefFile(t, m, "alice", ref, "/entries/share/deepin-elf-verify/.elfsign/00/deadbeef"); string(got) != signContent {
+		t.Fatalf("签名内容不符: %q", string(got))
+	}
 }
 
 func TestUploadUABRejectsMultipleLayerDirs(t *testing.T) {
