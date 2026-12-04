@@ -20,7 +20,9 @@ COPY . .
 RUN CGO_ENABLED=0 go build -o server ./cmd/server
 
 # 最终镜像
-FROM alpine:latest
+# 固定 Alpine 3.23：其 erofs-utils 为 1.8.10；
+# Alpine 3.24 的 erofs-utils 1.9.1 存在 packed inode 解压 bug。
+FROM alpine:3.23
 
 # 安装 OSTree 与 erofs-utils（解压 .uab 需要 fsck.erofs）
 RUN apk add --no-cache ostree erofs-utils ca-certificates && update-ca-certificates
