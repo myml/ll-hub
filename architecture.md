@@ -269,7 +269,7 @@ GitHub 只实现 OAuth 2.0，没有 id_token 与 discovery，因此：
 
 | 接口 | 方法 | 路径 | 描述 |
 |------|------|------|------|
-| 上传应用 | POST | `/api/apps/upload` | 上传 tar.xz 应用文件 |
+| 上传应用 | POST | `/api/apps/upload` | 上传 .tgz / .uab 应用包 |
 | 删除应用版本 | DELETE | `/api/apps/{id}/versions/{version}` | 删除指定版本 |
 | 获取应用列表 | GET | `/api/apps` | 获取所有应用列表，支持分页和筛选 |
 | 搜索应用 | GET | `/api/apps/search` | 根据关键词搜索应用 |
@@ -284,7 +284,7 @@ GitHub 只实现 OAuth 2.0，没有 id_token 与 discovery，因此：
  │  1.选择文件并上传     │                          │                      │
  ├─────────────────────>│                          │                      │
  │                       │                          │                      │
- │                       │  2.上传 tar.xz 文件      │                      │
+ │                       │  2.上传应用包            │                      │
  │                       ├────────────────────────>│                      │
  │                       │                          │                      │
  │                       │                          │  3.解压文件          │
@@ -751,7 +751,7 @@ POST /api/apps/upload
 Authorization: Bearer {jwt_token} 或 Authorization: Token {api_token}
 Content-Type: multipart/form-data
 
-file: <tar.xz 文件>
+file: <tgz / uab 文件>
 ```
 
 **响应**
@@ -1062,11 +1062,16 @@ channel/id/version/arch/module
 ### 7.2 应用上传存储流程
 
 ```
-1. 接收上传的 tar.xz 文件（最大 2G）
+1. 接收上传的 .tgz / .uab 文件（最大 2G）
    └── 保存到临时目录
 
-2. 解压并提取/验证 info.json
-   └── 读取元数据，验证格式和必填字段
+2. 解析并验证元数据
+   ├── tgz 包：解压后读取根目录的 info.json
+   └── uab：用 linglong-tools 的 Extract 解压 bundle 和签名，
+       检查 layers/ 下只有一条 layers/<id>/<module> 路径，
+       直接提交该目录；多于一个目录报错。
+       linglong.bundle.sign 由 Extract 解压到该层的
+       entries/share/deepin-elf-verify/.elfsign
 
 3. 检查同版本是否已存在
    └── 已存在则直接拒绝，此时还没有任何写入
@@ -1205,7 +1210,7 @@ Token 权限（可配置）
 - Nginx 配置：`client_max_body_size 2G`
 
 #### 8.2.2 文件类型验证
-- 仅允许 tar.xz 文件
+- 仅允许 .tgz、.uab 文件
 - 验证文件魔数
 - 验证文件扩展名
 
@@ -1319,7 +1324,7 @@ Token 权限（可配置）
 │       │                                     │       │
 │       │      拖拽文件到此处或点击上传        │       │
 │       │                                     │       │
-│       │         支持 .tar.xz 文件            │       │
+│       │   支持 .tgz / .uab 文件     │       │
 │       │                                     │       │
 │       └─────────────────────────────────────┘       │
 │                                                      │
@@ -1509,8 +1514,10 @@ fileInput.addEventListener('change', async (e) => {
   }
 
   // 验证文件类型
-  if (!file.name.endsWith('.tar.xz')) {
-    alert('仅支持 .tar.xz 文件');
+  const lowerName = file.name.toLowerCase();
+  const supported = ['.tgz', '.uab'];
+  if (!supported.some((ext) => lowerName.endsWith(ext))) {
+    alert('仅支持 .tgz、.uab 文件');
     return;
   }
 
@@ -1999,8 +2006,8 @@ func TestAppUpload(t *testing.T) {
 ```javascript
 describe('AppUpload', () => {
   it('should validate file size', () => {
-    const smallFile = new File([''], 'small.tar.xz', { size: 1024 });
-    const largeFile = new File(['x'.repeat(3*1024*1024*1024)], 'large.tar.xz');
+    const smallFile = new File([''], 'small.tgz', { size: 1024 });
+    const largeFile = new File(['x'.repeat(3*1024*1024*1024)], 'large.tgz');
 
     expect(validateFileSize(smallFile)).toBe(true);
     expect(validateFileSize(largeFile)).toBe(false);
@@ -2054,7 +2061,7 @@ test('upload application flow', async ({ page }) => {
   await page.goto('/upload');
 
   // 上传文件
-  await page.setInputFiles('input[type="file"]', './fixtures/test-app.tar.xz');
+  await page.setInputFiles('input[type="file"]', './fixtures/test-app.tgz');
 
   // 验证成功消息
   await expect(page.locator('.success-message')).toBeVisible();

@@ -25,11 +25,11 @@
 
     <main class="container">
         <h1>上传应用</h1>
-        <p class="description">上传您的玲珑应用 tar.xz 文件（最大 2GB）</p>
+        <p class="description">上传您的玲珑应用包（.tgz / .uab，最大 2GB）</p>
 
         <div class="upload-section">
             <div class="upload-box" id="upload-box">
-                <input type="file" id="file-input" accept=".tar.xz" style="display: none;">
+                <input type="file" id="file-input" accept=".tgz,.uab" style="display: none;">
                 <div class="upload-placeholder">
                     <svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
                         <path d="M32 8L56 28V52C56 55.3 53.3 58 50 58H14C10.7 58 8 55.3 8 52V12C8 8.7 10.7 6 14 6H32Z" stroke="#4a90e2" stroke-width="2" fill="none"/>
@@ -38,7 +38,7 @@
                         <path d="M32 36V48M26 42H38" stroke="#4a90e2" stroke-width="2" stroke-linecap="round"/>
                     </svg>
                     <p>拖拽文件到此处或点击上传</p>
-                    <span>支持 .tar.xz 文件，最大 2GB</span>
+                    <span>支持 .tgz / .uab 文件，最大 2GB</span>
                 </div>
             </div>
         </div>

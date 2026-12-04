@@ -63,7 +63,7 @@ func New(cfg *config.Config) *Server {
 	}
 
 	// 初始化 handlers
-	h := handlers.New(ostreeManager, signManager, cfg.Upload.TempDir, cfg.Upload.MaxSize)
+	h := handlers.New(ostreeManager, signManager, cfg.Upload.TempDir, cfg.Upload.MaxSize, cfg.Upload.AllowedTypes)
 
 	// 创建服务器实例
 	ctx, cancel := context.WithCancel(context.Background())

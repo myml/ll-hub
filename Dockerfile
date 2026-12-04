@@ -22,8 +22,8 @@ RUN CGO_ENABLED=0 go build -o server ./cmd/server
 # 最终镜像
 FROM alpine:latest
 
-# 安装 OSTree
-RUN apk add --no-cache ostree ca-certificates && update-ca-certificates
+# 安装 OSTree 与 erofs-utils（解压 .uab 需要 fsck.erofs）
+RUN apk add --no-cache ostree erofs-utils ca-certificates && update-ca-certificates
 
 # 设置工作目录
 WORKDIR /app

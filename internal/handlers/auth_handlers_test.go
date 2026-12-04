@@ -68,7 +68,7 @@ func newAuthTestRouter(t *testing.T, providers ...auth.Provider) *gin.Engine {
 	}
 	t.Cleanup(auth.ResetProviders)
 
-	h := New(nil, nil, t.TempDir(), 1<<20)
+	h := New(nil, nil, t.TempDir(), 1<<20, nil)
 
 	r := gin.New()
 	r.GET("/auth/:provider", h.LoginHandler)

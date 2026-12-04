@@ -184,7 +184,7 @@ func (h *Handlers) UploadTaskInfo(c *gin.Context) {
 	})
 }
 
-// UploadTaskFile 上传tgz文件到上传任务
+// UploadTaskFile 上传 tgz / uab 文件到上传任务
 func (h *Handlers) UploadTaskFile(c *gin.Context) {
 	// 获取当前用户
 	userID, exists := c.Get("user_id")

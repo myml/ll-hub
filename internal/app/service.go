@@ -12,16 +12,23 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/myml/linglong-tools/v2/pkg/uab"
 	"github.com/wrj97/linglong-hub/internal/database"
 	"github.com/wrj97/linglong-hub/internal/model"
 	"github.com/wrj97/linglong-hub/internal/ostree"
 	"github.com/wrj97/linglong-hub/internal/sign"
 )
 
+// defaultAllowedTypes 默认允许上传的包格式：
+//   - .tgz：玲珑 layer 的 tgz 包，解压后读取 info.json
+//   - .uab：玲珑离线包，用 linglong-tools 读取元信息并解压出应用层
+var defaultAllowedTypes = []string{".tgz", ".uab"}
+
 // AppInfo 应用信息 (info.json)
 type AppInfo struct {
 	SchemaVersion string                 `json:"schema_version"`
 	ID            string                 `json:"id"`
+	Appid         string                 `json:"appid"`
 	Arch          []string               `json:"arch"`
 	Base          string                 `json:"base"`
 	Description   string                 `json:"description"`
@@ -42,6 +49,7 @@ type Manager struct {
 	signManager   *sign.Manager
 	tempDir       string
 	maxFileSize   int64
+	allowedTypes  []string
 
 	// uploadLocks 按「用户 + 应用」串行化上传，避免并发请求互相覆盖 ref
 	// 或同时插入重复版本记录（单实例部署下的进程内锁）
@@ -49,96 +57,151 @@ type Manager struct {
 }
 
 // NewManager 创建应用管理器
-func NewManager(ostreeManager *ostree.Manager, signManager *sign.Manager, tempDir string, maxFileSize int64) *Manager {
+func NewManager(ostreeManager *ostree.Manager, signManager *sign.Manager, tempDir string, maxFileSize int64, allowedTypes []string) *Manager {
+	if len(allowedTypes) == 0 {
+		allowedTypes = defaultAllowedTypes
+	}
 	return &Manager{
 		ostreeManager: ostreeManager,
 		signManager:   signManager,
 		tempDir:       tempDir,
 		maxFileSize:   maxFileSize,
+		allowedTypes:  allowedTypes,
 	}
 }
 
 // Upload 上传应用
+//
+// 支持两种格式：
+//   - .tgz：解压后读取根目录的 info.json，整个目录提交到 OSTree；
+//   - .uab：用 linglong-tools 的 Extract 解压 bundle 和签名，
+//     要求 layers/ 下只有一条 layers/<id>/<module>，提交该目录。
 func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.FileHeader) (*model.Application, *model.AppVersion, error) {
 	// 验证文件大小
 	if fileHeader.Size > m.maxFileSize {
 		return nil, nil, fmt.Errorf("file size exceeds limit (%d bytes)", m.maxFileSize)
 	}
 
-	// 验证文件类型
-	if !strings.HasSuffix(fileHeader.Filename, ".tar.xz") && !strings.HasSuffix(fileHeader.Filename, ".tgz") {
-		return nil, nil, fmt.Errorf("invalid file type, only .tar.xz is supported")
+	// 验证文件类型。不能用 filepath.Ext：它只看最后一段扩展名
+	ext := m.matchUploadType(fileHeader.Filename)
+	if ext == "" {
+		return nil, nil, fmt.Errorf("invalid file type %q, only %s is supported", fileHeader.Filename, strings.Join(m.allowedTypes, ", "))
 	}
 
-	// 打开上传的文件
-	file, err := fileHeader.Open()
+	if err := os.MkdirAll(m.tempDir, 0755); err != nil {
+		return nil, nil, fmt.Errorf("failed to create temp directory: %w", err)
+	}
+	// 每次上传使用独立目录，避免并发上传同名文件互相覆盖
+	workDir, err := os.MkdirTemp(m.tempDir, "upload-")
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to open file: %w", err)
+		return nil, nil, fmt.Errorf("failed to create temp directory: %w", err)
+	}
+	defer os.RemoveAll(workDir)
+
+	// 保存上传的文件。.uab 的读取依赖扩展名，因此临时文件保留原扩展名
+	archivePath := filepath.Join(workDir, "upload"+ext)
+	if err := saveUploadedFile(fileHeader, archivePath); err != nil {
+		return nil, nil, err
+	}
+
+	var appInfo *AppInfo
+	var contentDir string
+	if ext == ".uab" {
+		appInfo, contentDir, err = m.prepareUAB(archivePath, workDir)
+	} else {
+		contentDir = filepath.Join(workDir, "content")
+		if err := os.MkdirAll(contentDir, 0755); err != nil {
+			return nil, nil, fmt.Errorf("failed to create temp directory: %w", err)
+		}
+		if err := m.extractArchive(archivePath, contentDir); err != nil {
+			return nil, nil, fmt.Errorf("failed to extract %s: %w", ext, err)
+		}
+		appInfo, err = readAppInfo(contentDir)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+
+	appInfo.normalize()
+	if err := appInfo.validate(); err != nil {
+		return nil, nil, err
+	}
+
+	return m.saveApp(userID, username, appInfo, contentDir)
+}
+
+// prepareUAB 用 linglong-tools 解析 .uab：元信息来自 ELF 的 linglong.meta 段，
+// 应用内容位于解压后 bundle 的 layers/<id>/<module> 目录。
+func (m *Manager) prepareUAB(archivePath, workDir string) (*AppInfo, string, error) {
+	file, err := uab.Open(archivePath)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to open uab: %w", err)
 	}
 	defer file.Close()
 
-	// 创建临时目录
-	tempDir := filepath.Join(m.tempDir, extractBasename(fileHeader.Filename))
-	if err := os.MkdirAll(tempDir, 0755); err != nil {
-		return nil, nil, fmt.Errorf("failed to create temp directory: %w", err)
+	bundleDir := filepath.Join(workDir, "bundle")
+	// Extract 会同时解压 bundle 和 linglong.bundle.sign，
+	// 签名会落到对应应用层的 entries/share/deepin-elf-verify/.elfsign
+	if err := file.Extract(bundleDir); err != nil {
+		return nil, "", fmt.Errorf("failed to extract uab (fsck.erofs from erofs-utils is required): %w", err)
 	}
-	defer os.RemoveAll(tempDir)
 
-	// 保存文件到临时目录
-	tempTarFile := filepath.Join(m.tempDir, filepath.Base(fileHeader.Filename))
-	tempTar, err := os.Create(tempTarFile)
+	contentDir, err := findSingleUABLayerDir(bundleDir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create temp file: %w", err)
-	}
-	defer os.Remove(tempTarFile)
-	defer tempTar.Close()
-
-	if _, err := io.Copy(tempTar, file); err != nil {
-		return nil, nil, fmt.Errorf("failed to copy file: %w", err)
-	}
-	tempTar.Close()
-
-	// 解压 tar.xz 文件到临时目录
-	if err := m.extractTarXZ(tempTarFile, tempDir); err != nil {
-		return nil, nil, fmt.Errorf("failed to extract tar.xz: %w", err)
+		return nil, "", err
 	}
 
-	// 查找并读取 info.json
-	infoPath := filepath.Join(tempDir, "info.json")
-	infoData, err := os.ReadFile(infoPath)
+	appInfo, err := readAppInfo(contentDir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("info.json not found: %w", err)
+		return nil, "", err
+	}
+	return appInfo, contentDir, nil
+}
+
+// findSingleUABLayerDir 返回 layers/<id>/<module>。
+// 只接受 layers 下唯一一个层目录，且该层目录下唯一一个 module 目录；
+// 多于一个（或没有）直接报错，避免一次上传悄悄丢掉其他层。
+func findSingleUABLayerDir(bundleDir string) (string, error) {
+	layersDir := filepath.Join(bundleDir, "layers")
+	idDir, err := singleSubdir(layersDir, "layers")
+	if err != nil {
+		return "", err
 	}
 
-	var appInfo AppInfo
-	if err := json.Unmarshal(infoData, &appInfo); err != nil {
-		return nil, nil, fmt.Errorf("failed to parse info.json: %w", err)
+	layerDir, err := singleSubdir(idDir, filepath.Join("layers", filepath.Base(idDir)))
+	if err != nil {
+		return "", err
+	}
+	return layerDir, nil
+}
+
+func singleSubdir(parent, label string) (string, error) {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return "", fmt.Errorf("read %s directory: %w", label, err)
 	}
 
-	// 验证必需字段
-	if appInfo.ID == "" {
-		return nil, nil, fmt.Errorf("missing required field: id")
+	var dirs []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			dirs = append(dirs, entry.Name())
+		}
 	}
-	if appInfo.Name == "" {
-		return nil, nil, fmt.Errorf("missing required field: name")
+	if len(dirs) != 1 {
+		return "", fmt.Errorf("%s must contain exactly one directory, found %d", label, len(dirs))
 	}
-	if appInfo.Version == "" {
-		return nil, nil, fmt.Errorf("missing required field: version")
-	}
-	if appInfo.Channel == "" {
-		appInfo.Channel = "stable" // 默认通道
-	}
-	if len(appInfo.Arch) == 0 {
-		return nil, nil, fmt.Errorf("missing required field: arch")
-	}
+	return filepath.Join(parent, dirs[0]), nil
+}
 
+// saveApp 把应用内容提交到用户仓库并写入数据库
+func (m *Manager) saveApp(userID int64, username string, appInfo *AppInfo, contentDir string) (*model.Application, *model.AppVersion, error) {
 	// 同一用户同一应用的上传串行化，避免并发请求同时通过版本检查、
 	// 互相覆盖 ref 或插入重复版本；不同应用之间仍可并行
 	unlock := m.lockUpload(username + "|" + appInfo.ID)
 	defer unlock()
 
 	// 计算解压后的大小
-	extractedSize := m.calculateDirSize(tempDir)
+	extractedSize := m.calculateDirSize(contentDir)
 
 	// 确保用户仓库存在（上传直接提交到用户仓库，不再经过全局父仓库）
 	if err := m.ostreeManager.EnsureUserRepo(username); err != nil {
@@ -148,7 +211,7 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 	// 查找或创建应用记录
 	createdApp := false
 	var app model.Application
-	err = database.DB.Where("user_id = ? AND id_str = ?", userID, appInfo.ID).First(&app).Error
+	err := database.DB.Where("user_id = ? AND id_str = ?", userID, appInfo.ID).First(&app).Error
 
 	if err != nil {
 		// 应用不存在，创建新应用
@@ -198,7 +261,7 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 		appInfo.Module,
 	)
 	commitID, err := m.ostreeManager.CommitDir(
-		tempDir,
+		contentDir,
 		username,
 		appInfo.Channel,
 		appInfo.ID,
@@ -248,6 +311,81 @@ func (m *Manager) Upload(userID int64, username string, fileHeader *multipart.Fi
 	}
 
 	return &app, &version, nil
+}
+
+// matchUploadType 返回文件名匹配到的上传格式（忽略大小写），不匹配时返回空串
+func (m *Manager) matchUploadType(filename string) string {
+	name := strings.ToLower(filename)
+	for _, allowed := range m.allowedTypes {
+		if strings.HasSuffix(name, strings.ToLower(allowed)) {
+			return strings.ToLower(allowed)
+		}
+	}
+	return ""
+}
+
+// saveUploadedFile 把 multipart 文件保存到指定路径
+func saveUploadedFile(fileHeader *multipart.FileHeader, dest string) error {
+	file, err := fileHeader.Open()
+	if err != nil {
+		return fmt.Errorf("failed to open file: %w", err)
+	}
+	defer file.Close()
+
+	out, err := os.Create(dest)
+	if err != nil {
+		return fmt.Errorf("failed to create temp file: %w", err)
+	}
+	if _, err := io.Copy(out, file); err != nil {
+		out.Close()
+		return fmt.Errorf("failed to copy file: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("failed to close temp file: %w", err)
+	}
+	return nil
+}
+
+// readAppInfo 读取解压目录根部的 info.json
+func readAppInfo(dir string) (*AppInfo, error) {
+	infoData, err := os.ReadFile(filepath.Join(dir, "info.json"))
+	if err != nil {
+		return nil, fmt.Errorf("info.json not found: %w", err)
+	}
+
+	var appInfo AppInfo
+	if err := json.Unmarshal(infoData, &appInfo); err != nil {
+		return nil, fmt.Errorf("failed to parse info.json: %w", err)
+	}
+	return &appInfo, nil
+}
+
+// normalize 兼容新旧字段并补默认值
+func (info *AppInfo) normalize() {
+	// 老版本 info.json 使用 appid 字段
+	if info.ID == "" {
+		info.ID = info.Appid
+	}
+	if info.Channel == "" {
+		info.Channel = "stable" // 默认通道
+	}
+}
+
+// validate 验证上传所需的必需字段
+func (info *AppInfo) validate() error {
+	if info.ID == "" {
+		return fmt.Errorf("missing required field: id")
+	}
+	if info.Name == "" {
+		return fmt.Errorf("missing required field: name")
+	}
+	if info.Version == "" {
+		return fmt.Errorf("missing required field: version")
+	}
+	if len(info.Arch) == 0 || info.Arch[0] == "" {
+		return fmt.Errorf("missing required field: arch")
+	}
+	return nil
 }
 
 // DeleteVersion 删除应用版本
@@ -363,9 +501,9 @@ func (m *Manager) pruneAsync(username string) {
 	}()
 }
 
-// extractTarXZ 解压 tar.xz 文件
-func (m *Manager) extractTarXZ(tarFile, destDir string) error {
-	// 使用 tar 命令解压（更可靠）
+// extractArchive 解压 tgz 文件
+func (m *Manager) extractArchive(tarFile, destDir string) error {
+	// 使用 tar 命令解压（更可靠，自动识别压缩格式）
 	cmd := exec.Command("tar", "-xf", tarFile, "-C", destDir)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("tar extraction failed: %w, output: %s", err, string(output))
@@ -383,14 +521,4 @@ func (m *Manager) calculateDirSize(dir string) int64 {
 		return err
 	})
 	return size
-}
-
-// extractBasename 提取基础名称（移除扩展名）
-func extractBasename(filename string) string {
-	basename := filepath.Base(filename)
-	// 移除 .tar.xz 扩展名
-	basename = strings.TrimSuffix(basename, ".tar.xz")
-	basename = strings.TrimSuffix(basename, ".tar")
-	basename = strings.TrimSuffix(basename, ".tgz")
-	return basename
 }

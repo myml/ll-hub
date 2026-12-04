@@ -25,7 +25,7 @@ func newAppTestRouter(t *testing.T) *gin.Engine {
 	}
 	t.Cleanup(func() { _ = database.Close() })
 
-	h := New(nil, nil, t.TempDir(), 1<<20)
+	h := New(nil, nil, t.TempDir(), 1<<20, nil)
 
 	r := gin.New()
 	r.GET("/api/apps", h.ListApps)

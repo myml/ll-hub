@@ -67,8 +67,10 @@ function formatFileSize(bytes) {
 // 处理文件上传
 async function handleFileUpload(file) {
     // 验证文件类型
-    if (!file.name.endsWith('.tar.xz')) {
-        alert('仅支持 .tar.xz 文件');
+    const lowerName = file.name.toLowerCase();
+    const supported = ['.tgz', '.uab'];
+    if (!supported.some((ext) => lowerName.endsWith(ext))) {
+        alert('仅支持 .tgz、.uab 文件');
         return;
     }
 

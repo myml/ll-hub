@@ -49,11 +49,16 @@ func newTestManager(t *testing.T) *Manager {
 	}
 
 	ostreeManager := ostree.NewManager(filepath.Join(root, "repos"), "org.test.hub", nil)
-	return NewManager(ostreeManager, nil, filepath.Join(root, "tmp"), 64<<20)
+	return NewManager(ostreeManager, nil, filepath.Join(root, "tmp"), 64<<20, []string{".tgz", ".uab"})
 }
 
-// buildAppPackage 构造一个包含 info.json 的 tgz 包
-func buildAppPackage(t *testing.T, id, version string) []byte {
+// buildAppTar 构造一个包含 info.json 的未压缩 tar 包
+func buildAppTar(t *testing.T, id, version string) []byte {
+	t.Helper()
+	return buildAppTarWithPayload(t, id, version, nil)
+}
+
+func buildAppTarWithPayload(t *testing.T, id, version string, payload []byte) []byte {
 	t.Helper()
 
 	info := map[string]interface{}{
@@ -72,13 +77,15 @@ func buildAppPackage(t *testing.T, id, version string) []byte {
 	}
 
 	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
+	tw := tar.NewWriter(&buf)
 
 	entries := map[string][]byte{
 		"info.json":         infoData,
 		"usr/share/app.txt": []byte("shared application content\n"),
 		"usr/share/readme":  []byte("readme\n"),
+	}
+	if len(payload) > 0 {
+		entries["usr/share/payload.bin"] = payload
 	}
 	for name, content := range entries {
 		hdr := &tar.Header{Name: name, Mode: 0644, Size: int64(len(content))}
@@ -93,6 +100,18 @@ func buildAppPackage(t *testing.T, id, version string) []byte {
 	if err := tw.Close(); err != nil {
 		t.Fatalf("关闭 tar 失败: %v", err)
 	}
+	return buf.Bytes()
+}
+
+// buildAppPackage 构造一个包含 info.json 的 tgz 包
+func buildAppPackage(t *testing.T, id, version string) []byte {
+	t.Helper()
+
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	if _, err := gz.Write(buildAppTar(t, id, version)); err != nil {
+		t.Fatalf("写入 gzip 失败: %v", err)
+	}
 	if err := gz.Close(); err != nil {
 		t.Fatalf("关闭 gzip 失败: %v", err)
 	}
@@ -102,33 +121,13 @@ func buildAppPackage(t *testing.T, id, version string) []byte {
 // uploadApp 以 multipart 形式调用 Upload
 func uploadApp(t *testing.T, m *Manager, userID int64, username string, pkg []byte) (*model.Application, *model.AppVersion, error) {
 	t.Helper()
+	return uploadFile(t, m, userID, username, "app.tgz", pkg)
+}
 
-	var buf bytes.Buffer
-	writer := multipart.NewWriter(&buf)
-	part, err := writer.CreateFormFile("file", "app.tgz")
-	if err != nil {
-		t.Fatalf("创建 multipart 失败: %v", err)
-	}
-	if _, err := part.Write(pkg); err != nil {
-		t.Fatalf("写入 multipart 失败: %v", err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatalf("关闭 multipart 失败: %v", err)
-	}
-
-	reader := multipart.NewReader(bytes.NewReader(buf.Bytes()), writer.Boundary())
-	form, err := reader.ReadForm(32 << 20)
-	if err != nil {
-		t.Fatalf("解析 multipart 失败: %v", err)
-	}
-	defer form.RemoveAll()
-
-	files := form.File["file"]
-	if len(files) != 1 {
-		t.Fatalf("期望 1 个文件，实际 %d", len(files))
-	}
-
-	return m.Upload(userID, username, files[0])
+// uploadFile 以指定文件名构造 multipart 请求并调用 Upload
+func uploadFile(t *testing.T, m *Manager, userID int64, username, filename string, pkg []byte) (*model.Application, *model.AppVersion, error) {
+	t.Helper()
+	return m.Upload(userID, username, makeFileHeaderNamed(t, filename, pkg))
 }
 
 func TestUploadCommitsToUserRepoAndDedups(t *testing.T) {
@@ -245,6 +244,25 @@ func TestUploadCommitsToUserRepoAndDedups(t *testing.T) {
 	}
 }
 
+func TestMatchUploadType(t *testing.T) {
+	m := &Manager{allowedTypes: defaultAllowedTypes}
+	cases := map[string]string{
+		"app.tgz":    ".tgz",
+		"APP.TGZ":    ".tgz",
+		"app.uab":    ".uab",
+		"APP.UAB":    ".uab",
+		"app.tar.xz": "",
+		"app.tar.gz": "",
+		"app.zip":    "",
+		"app":        "",
+	}
+	for name, want := range cases {
+		if got := m.matchUploadType(name); got != want {
+			t.Fatalf("matchUploadType(%q) = %q, 期望 %q", name, got, want)
+		}
+	}
+}
+
 func TestAppVersionUniqueIndex(t *testing.T) {
 	m := newTestManager(t)
 
@@ -295,10 +313,16 @@ func TestUploadRejectsDuplicateVersionWithinUser(t *testing.T) {
 // makeFileHeader 把包内容包装成 multipart.FileHeader（在测试主 goroutine 中调用）
 func makeFileHeader(t *testing.T, pkg []byte) *multipart.FileHeader {
 	t.Helper()
+	return makeFileHeaderNamed(t, "app.tgz", pkg)
+}
+
+// makeFileHeaderNamed 以指定文件名包装成 multipart.FileHeader
+func makeFileHeaderNamed(t *testing.T, filename string, pkg []byte) *multipart.FileHeader {
+	t.Helper()
 
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
-	part, err := writer.CreateFormFile("file", "app.tgz")
+	part, err := writer.CreateFormFile("file", filename)
 	if err != nil {
 		t.Fatalf("创建 multipart 失败: %v", err)
 	}

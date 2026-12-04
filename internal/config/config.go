@@ -135,7 +135,7 @@ func Load() (*Config, error) {
 		Upload: UploadConfig{
 			MaxSize:      getEnvInt64("MAX_UPLOAD_SIZE", 2*1024*1024*1024), // 2GB
 			TempDir:      getEnv("UPLOAD_TEMP_DIR", "/tmp/uploads"),
-			AllowedTypes: []string{".tar.xz"},
+			AllowedTypes: []string{".tgz", ".uab"},
 		},
 	}
 

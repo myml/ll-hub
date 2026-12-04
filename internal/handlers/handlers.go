@@ -59,9 +59,9 @@ type Handlers struct {
 }
 
 // New 创建处理器
-func New(ostreeManager *ostree.Manager, signManager *sign.Manager, tempDir string, maxFileSize int64) *Handlers {
+func New(ostreeManager *ostree.Manager, signManager *sign.Manager, tempDir string, maxFileSize int64, allowedTypes []string) *Handlers {
 	return &Handlers{
-		appManager:    app.NewManager(ostreeManager, signManager, tempDir, maxFileSize),
+		appManager:    app.NewManager(ostreeManager, signManager, tempDir, maxFileSize, allowedTypes),
 		ostreeManager: ostreeManager,
 		signManager:   signManager,
 	}

@@ -53,6 +53,15 @@
             </section>
 
             <section class="guide-section">
+                <h2>网页上传应用</h2>
+                <p>登录后打开「上传应用」页面，拖拽或点击选择应用包即可，支持以下格式（最大 2GB）：</p>
+                <ul>
+                    <li><code>.tgz</code>：解压后读取包内根目录的 <code>info.json</code>；</li>
+                    <li><code>.uab</code>：自动解压 bundle 和签名，检查 <code>layers/</code> 下只有一条 <code>layers/&lt;id&gt;/&lt;module&gt;</code> 路径，直接提交该目录；多于一个目录会报错。签名会随应用一起提交。</li>
+                </ul>
+            </section>
+
+            <section class="guide-section">
                 <h2>开发者使用 ll-builder 推送应用</h2>
                 <div class="guide-steps">
                     <div class="step">
