@@ -79,9 +79,9 @@ GitHub 侧同理：在 GitHub OAuth App 的 Authorization callback URL 中填入
 - 用户名在首次登录时确定并作为唯一标识，之后 IdP 侧改名不会同步到本系统。
 - 若 IdP 使用自签证书（本地测试常见），服务端校验 id_token 时会因为证书不受信任而失败，可用 `SSL_CERT_FILE=/path/to/ca.crt`（或把证书装进系统信任库）让 ll-hub 信任它；浏览器侧同样需要接受该证书。
 
-## 网页上传
+## 上传格式
 
-登录后在「上传应用」页面上传应用包，支持 `.tgz`、`.uab`（最大 2GB）：
+支持 `.tgz`、`.uab`（最大 2GB）：
 
 - `.tgz` 解压后读取根目录的 `info.json`；
 - `.uab` 由 [linglong-tools](https://github.com/myml/linglong-tools) 的 `Extract` 解压 bundle 和签名：服务端检查 `layers/` 下只有一条 `layers/<id>/<module>` 路径，直接提交该目录；目录多于一个（或没有）会报错。`linglong.bundle.sign` 由 `Extract` 解压到对应层的 `entries/share/deepin-elf-verify/.elfsign`，随应用一起提交。服务端需要能执行 `fsck.erofs`（Debian/Ubuntu 安装 `erofs-utils`，Docker 镜像已内置）。
