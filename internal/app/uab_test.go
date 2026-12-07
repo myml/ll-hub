@@ -359,10 +359,9 @@ func buildSignTar(t *testing.T, files map[string]string) []byte {
 
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	// GNU tar 等工具会带一个 "./" 根目录 entry
-	if err := tw.WriteHeader(&tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0755}); err != nil {
-		t.Fatalf("写入签名 tar 根目录失败: %v", err)
-	}
+	// 条目名与 linglong-tools 的 tarutils.CreateTar 一致：相对路径前加 "./"。
+	// 不再写 "./" 根目录条目：v2.4.0 起 upstream 用 safepath 校验条目路径，
+	// 会把清理后的 "." 判为空路径并拒绝整个签名 tar。
 	for name, content := range files {
 		hdr := &tar.Header{
 			Name:     "./" + name,
