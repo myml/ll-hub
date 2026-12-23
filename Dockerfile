@@ -20,12 +20,15 @@ COPY . .
 RUN CGO_ENABLED=0 go build -o server ./cmd/server
 
 # 最终镜像
-# 固定 Alpine 3.23：其 erofs-utils 为 1.8.10；
-# Alpine 3.24 的 erofs-utils 1.9.1 存在 packed inode 解压 bug。
-FROM alpine:3.23
+# 固定 Debian 13（trixie）：其 erofs-utils 为 1.8.6，早于 1.9 引入的
+# packed inode 解压问题，可正常解压 UAB。
+FROM debian:13-slim
 
 # 安装 OSTree 与 erofs-utils（解压 .uab 需要 fsck.erofs）
-RUN apk add --no-cache ostree erofs-utils ca-certificates && update-ca-certificates
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ostree erofs-utils ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && update-ca-certificates
 
 # 设置工作目录
 WORKDIR /app
